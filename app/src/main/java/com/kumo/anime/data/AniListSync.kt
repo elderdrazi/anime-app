@@ -108,9 +108,20 @@ object AniListSync {
             val list = fetched ?: AniList.userList(link.name)
             val before = withContext(Dispatchers.IO) { readSeen() }
             val changed = list.rows.filter { before[it.mediaId] != it.updatedAt }.map { it.mediaId }
-            val result = if (changed.isEmpty()) ImportResult()
+            var result = if (changed.isEmpty()) ImportResult()
             else Graph.social.importRows(list.rows, changed) { done, of -> _state.value = SyncState.Running(done, of) }
-            withContext(Dispatchers.IO) { writeSeen(list.rows) }
+            // The manga list is a second, separate list on AniList. A failure there shouldn't undo the anime half.
+            val manga = runCatching { AniList.mangaList(link.name) }
+                .onFailure { Log.w(TAG, "manga list failed", it) }.getOrNull()
+            if (manga != null) {
+                val changedManga = manga.filter { before[it.row.mediaId] != it.row.updatedAt }.map { it.row.mediaId }.toSet()
+                if (changedManga.isNotEmpty()) result += Graph.social.importManga(manga, changedManga)
+            }
+            // Anime and manga share one set of ids on AniList, so one record covers both. If the manga
+            // list couldn't be read, its old rows are kept so nothing is imported twice next time.
+            val seenNow = list.rows.associate { it.mediaId to it.updatedAt } +
+                (manga?.associate { it.row.mediaId to it.row.updatedAt } ?: before.filterKeys { id -> list.rows.none { it.mediaId == id } })
+            withContext(Dispatchers.IO) { writeSeen(seenNow) }
             // Disconnected or signed out while this ran: don't bring the connection back.
             if (linkFor(Graph.social.myUid)?.name == link.name) setLink(link.copy(syncedAt = System.currentTimeMillis()))
             _state.value = SyncState.Done(result)
@@ -141,7 +152,7 @@ object AniListSync {
         }?.toMap()
     }.getOrNull() ?: emptyMap()
 
-    private fun writeSeen(rows: List<ListRow>) {
-        runCatching { seenFile.writeText(rows.joinToString("\n") { "${it.mediaId}=${it.updatedAt}" }) }
+    private fun writeSeen(rows: Map<Int, Long>) {
+        runCatching { seenFile.writeText(rows.entries.joinToString("\n") { "${it.key}=${it.value}" }) }
     }
 }

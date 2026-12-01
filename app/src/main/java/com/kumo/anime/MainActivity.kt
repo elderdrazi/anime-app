@@ -38,5 +38,8 @@ class MainActivity : ComponentActivity() {
         const val EXTRA_OPEN = "open"
         const val OPEN_INBOX = "inbox"
         const val OPEN_PROFILE = "profile"
+        /** Opens a show's page; the show's id travels in [EXTRA_ID]. */
+        const val OPEN_ANIME = "anime"
+        const val EXTRA_ID = "id"
     }
 }

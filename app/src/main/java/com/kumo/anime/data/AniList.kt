@@ -116,6 +116,88 @@ data class Show(val anime: Anime, val via: Anime?)
 
 data class ShowPage(val items: List<Show>, val hasNext: Boolean)
 
+/** An official service that carries a show or a manga, and the page for it there. */
+data class WatchLink(val site: String, val url: String)
+
+/** One episode going out: which AniList entry, which episode, and when (in seconds). */
+data class Airing(val mediaId: Int, val episode: Int, val at: Long)
+
+/** One manga, manhwa, manhua or light novel. */
+data class Manga(
+    val id: Int,
+    val title: String,
+    val romaji: String?,
+    val nativeTitle: String?,
+    val cover: String?,
+    val banner: String?,
+    val color: String?,
+    val genres: List<String>,
+    val score: Int?,
+    val popularity: Int?,
+    /** Chapter count once the series has ended; null while it's still coming out. */
+    val chapters: Int?,
+    val volumes: Int?,
+    val year: Int?,
+    val format: String?,
+    val status: String?,
+    /** Two-letter country of origin: JP, KR, CN or TW. */
+    val country: String?,
+    val author: String?,
+    val description: String?,
+    /** False when only the card fields (title, cover, score) are loaded. */
+    val full: Boolean,
+) {
+    /** What kind of thing it is, in the word readers use for it. */
+    val type: String
+        get() = when {
+            format == "NOVEL" -> "Light novel"
+            format == "ONE_SHOT" -> "One-shot"
+            country == "KR" -> "Manhwa"
+            country == "CN" || country == "TW" -> "Manhua"
+            else -> "Manga"
+        }
+
+    val statusLabel: String?
+        get() = when (status) {
+            "RELEASING" -> "Ongoing"
+            "FINISHED" -> "Completed"
+            "NOT_YET_RELEASED" -> "Upcoming"
+            "HIATUS" -> "On hiatus"
+            "CANCELLED" -> "Cancelled"
+            else -> null
+        }
+
+    val meta: String
+        get() = listOfNotNull(
+            type,
+            year?.toString(),
+            chapters?.let { if (it == 1) "1 chapter" else "$it chapters" } ?: statusLabel,
+        ).joinToString(" · ")
+}
+
+enum class MangaSort(val api: String, val label: String, val statuses: List<String>? = null) {
+    POPULAR("POPULARITY_DESC", "Popular"),
+    TRENDING("TRENDING_DESC", "Trending"),
+    TOP("SCORE_DESC", "Top rated"),
+    ONGOING("TRENDING_DESC", "Ongoing", listOf("RELEASING")),
+    COMPLETED("POPULARITY_DESC", "Completed", listOf("FINISHED")),
+}
+
+/** Narrows the manga catalogue to one kind of series, by where it's from or how it's published. */
+data class MangaType(val label: String, val country: String? = null, val formats: List<String>? = null)
+
+val MANGA_TYPES = listOf(
+    MangaType("Manga", country = "JP", formats = listOf("MANGA", "ONE_SHOT")),
+    MangaType("Manhwa", country = "KR"),
+    MangaType("Manhua", country = "CN"),
+    MangaType("Light novels", formats = listOf("NOVEL")),
+)
+
+data class MangaPage(val items: List<Manga>, val hasNext: Boolean)
+
+/** One row of an AniList manga list, with enough about the manga to save it without another lookup. */
+data class MangaRow(val row: ListRow, val title: String, val cover: String?, val chapters: Int?)
+
 /** Someone's AniList list: the username as AniList spells it, and one row per season, film or special. */
 data class UserList(val name: String, val rows: List<ListRow>)
 
@@ -414,11 +496,27 @@ object AniList {
      * that's set to private can't be read.
      */
     suspend fun userList(name: String): UserList {
+        val (canonical, entries) = collection(name, "ANIME", "isAdult")
+        return UserList(canonical, entries.map { it.first })
+    }
+
+    /** The same person's public manga list. Each row carries its title and cover, since manga aren't grouped. */
+    suspend fun mangaList(name: String): List<MangaRow> =
+        collection(name, "MANGA", "isAdult chapters title { romaji english } coverImage { extraLarge large }").second
+            .map { (row, media) ->
+                MangaRow(
+                    row, media?.title?.english ?: media?.title?.romaji ?: "",
+                    media?.coverImage?.extraLarge ?: media?.coverImage?.large, media?.chapters,
+                )
+            }
+
+    /** One of a person's lists from AniList, a row per entry, with whatever [mediaFields] were asked for. */
+    private suspend fun collection(name: String, type: String, mediaFields: String): Pair<String, List<Pair<ListRow, ListMediaDto?>>> {
         val query = "query (\$name: String, \$chunk: Int) {" +
-            " MediaListCollection(userName: \$name, type: ANIME, chunk: \$chunk, perChunk: 500) {" +
+            " MediaListCollection(userName: \$name, type: $type, chunk: \$chunk, perChunk: 500) {" +
             " hasNextChunk user { name } lists { entries {" +
-            " mediaId status progress repeat score(format: POINT_100) updatedAt media { isAdult } } } } }"
-        val rows = HashMap<Int, ListRow>()
+            " mediaId status progress repeat score(format: POINT_100) updatedAt media { $mediaFields } } } } }"
+        val rows = HashMap<Int, Pair<ListRow, ListMediaDto?>>()
         var canonical = name
         var chunk = 1
         while (chunk <= 20) {
@@ -442,13 +540,88 @@ object AniList {
                     e.mediaId, e.status ?: continue, e.progress ?: 0, e.score?.toInt() ?: 0,
                     e.repeat ?: 0, e.updatedAt ?: 0, e.media?.isAdult == true,
                 )
-                val old = rows[row.mediaId]
-                if (old == null || row.updatedAt > old.updatedAt) rows[row.mediaId] = row
+                val old = rows[row.mediaId]?.first
+                if (old == null || row.updatedAt > old.updatedAt) rows[row.mediaId] = row to e.media
             }
             if (!list.hasNextChunk) break
             chunk++
         }
-        return UserList(canonical, rows.values.toList())
+        return canonical to rows.values.toList()
+    }
+
+    // ---- manga ----
+    // AniList's manga catalogue covers Japanese manga, Korean manhwa, Chinese manhua and light
+    // novels, whether or not they have an official English release. Nothing here filters on
+    // licensing, so series people only read as fan translations are listed too; where there's no
+    // English title the romanised one is shown. Unlike anime, each manga is its own entry.
+
+    private const val MANGA_CARD = "id format chapters volumes status countryOfOrigin averageScore popularity" +
+        " startDate { year month day } title { romaji english native } coverImage { extraLarge large color }"
+    private const val MANGA_FULL = "$MANGA_CARD bannerImage genres description(asHtml: true)" +
+        " staff(sort: [RELEVANCE], perPage: 4) { edges { role node { name { full } } } }"
+    private val mangaCache = ConcurrentHashMap<Int, Manga>()
+
+    suspend fun browseManga(page: Int, sort: MangaSort, filter: Filter?, type: MangaType?, search: String?): MangaPage {
+        val searching = !search.isNullOrBlank()
+        val query = "query (\$page: Int, \$sort: [MediaSort], \$genre: String, \$tag: String, \$rank: Int," +
+            " \$search: String, \$status: [MediaStatus], \$country: CountryCode, \$formats: [MediaFormat]) {" +
+            " Page(page: \$page, perPage: 50) { pageInfo { hasNextPage }" +
+            " media(type: MANGA, isAdult: false, sort: \$sort, genre: \$genre, tag: \$tag, minimumTagRank: \$rank," +
+            " search: \$search, status_in: \$status, countryOfOrigin: \$country, format_in: \$formats) { $MANGA_CARD } } }"
+        val vars = buildJsonObject {
+            put("page", page)
+            putJsonArray("sort") { add(if (searching) "SEARCH_MATCH" else sort.api) }
+            if (filter != null && !filter.tag) put("genre", filter.api)
+            if (filter != null && filter.tag) {
+                put("tag", filter.api)
+                put("rank", 50)
+            }
+            type?.country?.let { put("country", it) }
+            type?.formats?.let { f -> putJsonArray("formats") { f.forEach { add(it) } } }
+            if (searching) put("search", search!!.trim())
+            else sort.statuses?.let { st -> putJsonArray("status") { st.forEach { add(it) } } }
+        }
+        val p = post(query, vars).page ?: throw AniListException("AniList sent an empty page")
+        val items = p.media.map { it.toManga(full = false) }
+        items.forEach { mangaCache.putIfAbsent(it.id, it) }
+        return MangaPage(items, p.pageInfo.hasNextPage)
+    }
+
+    /** What's already known about a manga, for showing its page straight away. */
+    fun cachedManga(id: Int): Manga? = mangaCache[id]
+
+    /** Full details for one manga. */
+    suspend fun manga(id: Int): Manga {
+        mangaCache[id]?.takeIf { it.full }?.let { return it }
+        val query = "query (\$id: Int) { Media(id: \$id, type: MANGA) { $MANGA_FULL } }"
+        val m = post(query, buildJsonObject { put("id", id) }).media ?: throw AniListException("That manga couldn't be found")
+        return m.toManga(full = true).also { mangaCache[id] = it }
+    }
+
+    private fun MediaDto.toManga(full: Boolean): Manga {
+        val edges = staff?.edges.orEmpty()
+        val writer = edges.firstOrNull { it.role?.contains("Story", ignoreCase = true) == true } ?: edges.firstOrNull()
+        return Manga(
+            id = id,
+            title = title.english ?: title.romaji ?: "",
+            romaji = title.romaji,
+            nativeTitle = title.native,
+            cover = coverImage?.extraLarge ?: coverImage?.large,
+            banner = bannerImage,
+            color = coverImage?.color,
+            genres = genres.orEmpty(),
+            score = averageScore,
+            popularity = popularity,
+            chapters = chapters,
+            volumes = volumes,
+            year = startDate?.year,
+            format = format,
+            status = status,
+            country = countryOfOrigin,
+            author = writer?.node?.name?.full,
+            description = description?.let(::cleanDescription),
+            full = full,
+        )
     }
 
     /**
@@ -497,6 +670,52 @@ object AniList {
         return out
     }
 
+    // ---- where to watch or read ----
+
+    private val linkCache = ConcurrentHashMap<Int, List<WatchLink>>()
+
+    /**
+     * The official services that carry a show or a manga, as AniList lists them. [ids] is every
+     * season of a show (or the one manga); [key] is what the answer is remembered under. Only
+     * services in English or with no stated language are kept, one link per service. Availability
+     * still depends on the country.
+     */
+    suspend fun links(key: Int, ids: Collection<Int>): List<WatchLink> {
+        linkCache[key]?.let { return it }
+        val query = "query (\$ids: [Int]) { Page(perPage: 50) { media(id_in: \$ids) {" +
+            " id externalLinks { site url type language isDisabled } } } }"
+        val vars = buildJsonObject { putJsonArray("ids") { ids.take(50).forEach { add(it) } } }
+        val media = post(query, vars).page?.media.orEmpty()
+        // The show's own entry first, so its link wins when several seasons point at the same service.
+        val all = media.sortedBy { if (it.id == key) 0 else 1 }.flatMap { it.externalLinks.orEmpty() }
+            .filter { it.type == "STREAMING" && it.isDisabled != true && !it.url.isNullOrBlank() && !it.site.isNullOrBlank() }
+            .filter { it.language == null || it.language == "English" }
+        val counts = all.groupingBy { it.site!! }.eachCount()
+        val out = all.distinctBy { it.site }
+            .sortedWith(compareByDescending<LinkDto> { counts[it.site] ?: 0 }.thenBy { it.site })
+            .map { WatchLink(it.site!!, it.url!!) }
+        linkCache[key] = out
+        return out
+    }
+
+    // ---- new episodes ----
+
+    /** Episodes that aired between two moments (in seconds), oldest first. Adult titles are left out. */
+    suspend fun aired(from: Long, to: Long): List<Airing> {
+        val query = "query (\$from: Int, \$to: Int, \$page: Int) { Page(page: \$page, perPage: 50) { pageInfo { hasNextPage }" +
+            " airingSchedules(airingAt_greater: \$from, airingAt_lesser: \$to, sort: TIME) {" +
+            " mediaId episode airingAt media { isAdult } } } }"
+        val out = ArrayList<Airing>()
+        var page = 1
+        while (page <= 4) {
+            val p = post(query, buildJsonObject { put("from", from); put("to", to); put("page", page) }).page ?: break
+            p.airingSchedules.filter { it.media?.isAdult != true }.forEach { out += Airing(it.mediaId, it.episode, it.airingAt) }
+            if (!p.pageInfo.hasNextPage) break
+            page++
+        }
+        return out
+    }
+
     // ---- banner art ----
 
     /** Show id to its wide banner image; an empty string means the show has none. Kept across runs. */
@@ -510,7 +729,8 @@ object AniList {
         }
         val missing = ids.filter { !bannerUrls.containsKey(it) }.distinct().take(50)
         if (missing.isNotEmpty()) {
-            val query = "query (\$ids: [Int]) { Page(perPage: 50) { media(id_in: \$ids, type: ANIME) { id bannerImage } } }"
+            // No type filter: anime and manga share one set of ids, and both have banners.
+            val query = "query (\$ids: [Int]) { Page(perPage: 50) { media(id_in: \$ids) { id bannerImage } } }"
             val vars = buildJsonObject { putJsonArray("ids") { missing.forEach { add(it) } } }
             val found = post(query, vars).page?.media.orEmpty()
             found.forEach { bannerUrls[it.id] = it.bannerImage.orEmpty() }
@@ -614,8 +834,28 @@ object AniList {
     val updatedAt: Long? = null,
     val media: ListMediaDto? = null,
 )
-@Serializable private data class ListMediaDto(val isAdult: Boolean? = null)
-@Serializable private data class PageDto(val pageInfo: PageInfoDto = PageInfoDto(), val media: List<MediaDto> = emptyList())
+@Serializable private data class ListMediaDto(
+    val isAdult: Boolean? = null,
+    val chapters: Int? = null,
+    val title: TitleDto? = null,
+    val coverImage: CoverDto? = null,
+)
+@Serializable private data class StaffDto(val edges: List<StaffEdgeDto> = emptyList())
+@Serializable private data class StaffEdgeDto(val role: String? = null, val node: StaffNodeDto? = null)
+@Serializable private data class StaffNodeDto(val name: StaffNameDto? = null)
+@Serializable private data class StaffNameDto(val full: String? = null)
+@Serializable private data class PageDto(
+    val pageInfo: PageInfoDto = PageInfoDto(),
+    val media: List<MediaDto> = emptyList(),
+    val airingSchedules: List<AiringScheduleDto> = emptyList(),
+)
+@Serializable private data class AiringScheduleDto(
+    val mediaId: Int = 0, val episode: Int = 0, val airingAt: Long = 0, val media: ListMediaDto? = null,
+)
+@Serializable private data class LinkDto(
+    val site: String? = null, val url: String? = null, val type: String? = null,
+    val language: String? = null, val isDisabled: Boolean? = null,
+)
 @Serializable private data class PageInfoDto(val hasNextPage: Boolean = false)
 @Serializable private data class TitleDto(val romaji: String? = null, val english: String? = null, val native: String? = null)
 @Serializable private data class CoverDto(val extraLarge: String? = null, val large: String? = null, val color: String? = null)
@@ -643,4 +883,9 @@ object AniList {
     val startDate: DateDto? = null,
     val nextAiringEpisode: AiringDto? = null,
     val relations: RelationsDto? = null,
+    val chapters: Int? = null,
+    val volumes: Int? = null,
+    val countryOfOrigin: String? = null,
+    val staff: StaffDto? = null,
+    val externalLinks: List<LinkDto>? = null,
 )

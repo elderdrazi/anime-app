@@ -10,13 +10,16 @@ import androidx.core.app.NotificationCompat
 import androidx.core.app.NotificationManagerCompat
 import com.kumo.anime.MainActivity
 import com.kumo.anime.R
+import com.kumo.anime.data.Kind
 import com.kumo.anime.data.Notice
 import com.kumo.anime.data.NoticeType
 
 object Notifier {
     private const val CHANNEL = "social"
     private const val UPDATES = "updates"
+    private const val EPISODES = "episodes"
     private const val UPDATE_ID = 9001
+    private const val PROGRESS_ID = 9002
     private const val PREFS = "notifier"
     private const val KEY_LAST = "lastNotified"
 
@@ -29,6 +32,34 @@ object Notifier {
         val updates = NotificationChannel(UPDATES, "App updates", NotificationManager.IMPORTANCE_DEFAULT)
         updates.description = "Tells you when a new version of Kumo is ready"
         nm.createNotificationChannel(updates)
+        val episodes = NotificationChannel(EPISODES, "New episodes", NotificationManager.IMPORTANCE_DEFAULT)
+        episodes.description = "Tells you when a show you're watching or have watched gets a new episode"
+        nm.createNotificationChannel(episodes)
+    }
+
+    /**
+     * "A new episode is out" for one show. Tapping it opens the show's page. One notification per
+     * show, so a second episode replaces the first instead of stacking up.
+     */
+    @SuppressLint("MissingPermission")
+    fun showEpisode(ctx: Context, showId: Int, title: String, body: String) {
+        val nm = NotificationManagerCompat.from(ctx)
+        if (!nm.areNotificationsEnabled()) return
+        val intent = Intent(ctx, MainActivity::class.java)
+            .addFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP)
+            .putExtra(MainActivity.EXTRA_OPEN, MainActivity.OPEN_ANIME)
+            .putExtra(MainActivity.EXTRA_ID, showId)
+        // A request code per show, or every notification would open whichever show was posted last.
+        val pi = PendingIntent.getActivity(ctx, 100_000 + showId, intent, PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
+        val notification = NotificationCompat.Builder(ctx, EPISODES)
+            .setSmallIcon(R.drawable.ic_stat_kumo)
+            .setColor(0xFFB4A5FF.toInt())
+            .setContentTitle(title)
+            .setContentText(body)
+            .setContentIntent(pi)
+            .setAutoCancel(true)
+            .build()
+        nm.notify(100_000 + showId, notification)
     }
 
     /** "A new version is out", shown once per version. Tapping it opens the Profile tab, where the Update button is. */
@@ -54,6 +85,26 @@ object Notifier {
         return true
     }
 
+    /** An achievement or level-up earned while the app wasn't on screen, such as after a background AniList sync. */
+    @SuppressLint("MissingPermission")
+    fun showProgress(ctx: Context, title: String, body: String) {
+        val nm = NotificationManagerCompat.from(ctx)
+        if (!nm.areNotificationsEnabled()) return
+        val intent = Intent(ctx, MainActivity::class.java)
+            .addFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP)
+            .putExtra(MainActivity.EXTRA_OPEN, MainActivity.OPEN_PROFILE)
+        val pi = PendingIntent.getActivity(ctx, 2, intent, PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
+        val notification = NotificationCompat.Builder(ctx, CHANNEL)
+            .setSmallIcon(R.drawable.ic_stat_kumo)
+            .setColor(0xFFB4A5FF.toInt())
+            .setContentTitle(title)
+            .setContentText(body)
+            .setContentIntent(pi)
+            .setAutoCancel(true)
+            .build()
+        nm.notify(PROGRESS_ID, notification)
+    }
+
     fun lastNotified(ctx: Context): Long =
         ctx.getSharedPreferences(PREFS, Context.MODE_PRIVATE).getLong(KEY_LAST, System.currentTimeMillis())
 
@@ -75,11 +126,13 @@ object Notifier {
 
     fun text(n: Notice): Pair<String, String> {
         val who = "@${n.fromName}"
-        val title = n.title ?: "an anime"
+        val manga = n.kind == Kind.MANGA
+        val title = n.title ?: if (manga) "a manga" else "an anime"
         return when (n.type) {
             NoticeType.FRIEND_REQUEST -> who to "sent you a friend request"
             NoticeType.FRIEND_ACCEPTED -> who to "accepted your friend request"
-            NoticeType.SUGGESTION -> who to "wants to watch $title with you" + (n.message?.let { " · \"$it\"" } ?: "")
+            NoticeType.SUGGESTION ->
+                who to "wants to ${if (manga) "read" else "watch"} $title with you" + (n.message?.let { " · \"$it\"" } ?: "")
             NoticeType.SUGGESTION_REPLY ->
                 who to if (n.accepted == true) "is in for $title" else "passed on $title for now"
             NoticeType.CAUGHT_UP -> who to "caught up to you on $title" + (n.message?.let { " ($it)" } ?: "")

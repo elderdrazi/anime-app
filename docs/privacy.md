@@ -1,6 +1,6 @@
 # Kumo privacy policy
 
-Last updated: 27 November 2026
+Last updated: 1 December 2026
 
 Kumo is an app for keeping a list of the anime you watch and sharing it with friends. This page says what Kumo stores about you, who can see it, and how to remove it.
 
@@ -11,7 +11,7 @@ Contact: elderdrazi@gmail.com
 | What | When | Who can see it |
 |---|---|---|
 | Your username | When you create an account | Anyone using Kumo |
-| Your list: shows, episodes watched, ratings | When you add or update a show | Anyone using Kumo who opens your profile, except people you've blocked |
+| Your lists: anime and manga, episodes and chapters reached, ratings | When you add or update one | Anyone using Kumo who opens your profile, except people you've blocked |
 | Your level, achievements and chosen picture border | As you use the app | Anyone using Kumo who opens your profile |
 | Your profile picture | Only if you set one | Anyone using Kumo |
 | Your friends list | When you add friends | Anyone using Kumo who opens your profile |
@@ -31,7 +31,7 @@ Your account and everything in the table above are stored with Google Firebase (
 
 ## Other services Kumo talks to
 
-- **AniList.** Show titles, artwork, descriptions and scores come from [AniList](https://anilist.co). Your searches are sent to AniList to get results. If you connect an AniList account, Kumo sends that AniList username to AniList to read its public list. The AniList username is kept on your phone only.
+- **AniList.** Anime and manga titles, artwork, descriptions, scores, airing times and the list of services that carry each one come from [AniList](https://anilist.co). Your searches are sent to AniList to get results. For new-episode alerts the app asks AniList what has aired recently and compares that with your list on your phone; your list isn't sent. If you connect an AniList account, Kumo sends that AniList username to AniList to read its public list. The AniList username is kept on your phone only.
 - **GitHub.** The version of Kumo installed from GitHub checks GitHub for new versions and downloads updates from there. The Google Play version doesn't.
 
 These services see your device's internet address, as any website you visit does. Kumo sends them nothing else about you.

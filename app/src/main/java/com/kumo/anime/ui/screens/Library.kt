@@ -35,6 +35,9 @@ import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.kumo.anime.Graph
 import com.kumo.anime.data.Entry
+import com.kumo.anime.data.Kind
+import com.kumo.anime.data.Section
+import com.kumo.anime.data.label
 import com.kumo.anime.data.Session
 import com.kumo.anime.data.Suggestion
 import com.kumo.anime.data.WatchStatus
@@ -51,8 +54,13 @@ import com.kumo.anime.ui.theme.TextDim
 val ListTabs = listOf(WatchStatus.WATCHING, WatchStatus.PLANNED, WatchStatus.WATCHED)
 
 @Composable
-fun LibraryScreen(onOpen: (Int) -> Unit) {
+fun LibraryScreen(onOpen: (Int) -> Unit, onOpenManga: (Int) -> Unit = {}) {
     val social = Graph.social
+    val kind by Section.kind.collectAsStateWithLifecycle()
+    if (kind == Kind.MANGA) {
+        MangaLibrary(onOpenManga)
+        return
+    }
     val session by social.session.collectAsStateWithLifecycle()
     val me = (session as? Session.Ready)?.me
     if (me == null) {
@@ -62,7 +70,7 @@ fun LibraryScreen(onOpen: (Int) -> Unit) {
     val ctx = LocalContext.current
     val mine by social.myEntries.collectAsStateWithLifecycle()
     val suggestions by social.suggestions.collectAsStateWithLifecycle()
-    val together = suggestions.filter { it.status == "accepted" }.sortedByDescending { it.createdAt }
+    val together = suggestions.filter { it.status == "accepted" && it.kind == Kind.ANIME }.sortedByDescending { it.createdAt }
     var tab by rememberSaveable { mutableIntStateOf(if (mine.any { it.status == WatchStatus.WATCHING }) 0 else 1) }
 
     Column(Modifier.fillMaxSize().statusBarsPadding()) {
@@ -92,9 +100,56 @@ fun LibraryScreen(onOpen: (Int) -> Unit) {
     }
 }
 
+/** The manga half of My list: Reading, Want to read and Read. */
+@Composable
+private fun MangaLibrary(onOpen: (Int) -> Unit) {
+    val social = Graph.social
+    val session by social.session.collectAsStateWithLifecycle()
+    val me = (session as? Session.Ready)?.me
+    if (me == null) {
+        SetupNotice()
+        return
+    }
+    val ctx = LocalContext.current
+    val mine by social.myManga.collectAsStateWithLifecycle()
+    val suggestions by social.suggestions.collectAsStateWithLifecycle()
+    val together = suggestions.filter { it.status == "accepted" && it.kind == Kind.MANGA }.sortedByDescending { it.createdAt }
+    var tab by rememberSaveable { mutableIntStateOf(if (mine.any { it.status == WatchStatus.WATCHING }) 0 else 1) }
+
+    Column(Modifier.fillMaxSize().statusBarsPadding()) {
+        ScreenTitle("My list") {
+            IconButton(onClick = { shareProfile(ctx, me.username) }) { Icon(Icons.Outlined.Share, "Share your list") }
+        }
+        LazyVerticalGrid(
+            columns = GridCells.Adaptive(104.dp),
+            contentPadding = PaddingValues(start = 16.dp, end = 16.dp, bottom = 24.dp),
+            horizontalArrangement = Arrangement.spacedBy(12.dp),
+            verticalArrangement = Arrangement.spacedBy(18.dp),
+            modifier = Modifier.fillMaxSize(),
+        ) {
+            if (together.isNotEmpty()) {
+                item(span = { GridItemSpan(maxLineSpan) }) {
+                    TogetherRow(together, me.uid, mine, onOpen, "Reading together", "Manga you and a friend agreed on")
+                }
+            }
+            entryTabs(mine, tab, { tab = it }, onOpen, emptyTitle = { st ->
+                when (st) {
+                    WatchStatus.WATCHING -> "Nothing in progress"
+                    WatchStatus.PLANNED -> "Start your reading list"
+                    WatchStatus.WATCHED -> "Nothing finished yet"
+                }
+            }, emptyBody = "Find something in Discover and tap Want, Reading or Read.", kind = Kind.MANGA)
+        }
+    }
+}
+
 /** Under a list card: where you are in a show you're watching, plus your rating if you gave one. */
 fun entryCaption(e: Entry): String? {
-    val where = if (e.status == WatchStatus.WATCHING) e.label ?: progressLabel(e.progress, e.total) else null
+    val place = when {
+        e.kind == Kind.MANGA -> if (e.total != null) "Ch ${e.progress} / ${e.total}" else "Ch ${e.progress}"
+        else -> e.label ?: progressLabel(e.progress, e.total)
+    }
+    val where = if (e.status == WatchStatus.WATCHING) place else null
     val rated = e.rating?.let { "★ $it" }
     // Where you are comes first, so it's the rating that gets cut off when space is tight.
     return listOfNotNull(where, rated).joinToString(" · ").ifEmpty { null }
@@ -108,6 +163,7 @@ fun LazyGridScope.entryTabs(
     onOpen: (Int) -> Unit,
     emptyTitle: (WatchStatus) -> String,
     emptyBody: String,
+    kind: Kind = Kind.ANIME,
 ) {
     val status = ListTabs[tab]
     item(span = { GridItemSpan(maxLineSpan) }) {
@@ -118,7 +174,7 @@ fun LazyGridScope.entryTabs(
         ) {
             ListTabs.forEachIndexed { i, st ->
                 val n = entries.count { it.status == st }
-                Pill("${st.label}  $n", tab == i, { onTab(i) }, outlined = false)
+                Pill("${st.label(kind)}  $n", tab == i, { onTab(i) }, outlined = false)
             }
         }
     }
@@ -138,10 +194,13 @@ fun LazyGridScope.entryTabs(
 }
 
 @Composable
-private fun TogetherRow(together: List<Suggestion>, myUid: String, mine: List<Entry>, onOpen: (Int) -> Unit) {
+private fun TogetherRow(
+    together: List<Suggestion>, myUid: String, mine: List<Entry>, onOpen: (Int) -> Unit,
+    title: String = "Watching together", blurb: String = "Shows you and a friend agreed on",
+) {
     Column(Modifier.fillMaxWidth().padding(bottom = 4.dp)) {
-        Text("Watching together", style = MaterialTheme.typography.titleSmall)
-        Text("Shows you and a friend agreed on", style = MaterialTheme.typography.labelSmall, color = TextDim)
+        Text(title, style = MaterialTheme.typography.titleSmall)
+        Text(blurb, style = MaterialTheme.typography.labelSmall, color = TextDim)
         LazyRow(horizontalArrangement = Arrangement.spacedBy(12.dp), modifier = Modifier.padding(top = 10.dp)) {
             items(together, key = { it.id }) { s ->
                 val e = mine.firstOrNull { it.animeId == s.animeId }

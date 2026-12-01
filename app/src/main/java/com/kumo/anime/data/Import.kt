@@ -25,7 +25,35 @@ data class ListRow(
 /** What an import should save for one show. */
 data class ImportPlan(val status: WatchStatus, val seen: Map<Int, Int>, val rating: Int?, val updatedAt: Long)
 
-data class ImportResult(val added: Int = 0, val updated: Int = 0, val leftOut: Int = 0)
+data class ImportResult(val added: Int = 0, val updated: Int = 0, val leftOut: Int = 0) {
+    operator fun plus(other: ImportResult) =
+        ImportResult(added + other.added, updated + other.updated, leftOut + other.leftOut)
+}
+
+/**
+ * The manga version of [planImport]: one row is one series, so there's nothing to group. The same
+ * rules hold: only ever add, keep a rating given in Kumo, leave out what was only dropped.
+ * The chapter count comes back as the single value in [ImportPlan.seen], keyed by the manga's id.
+ */
+fun planMangaImport(r: MangaRow, existing: Entry?): ImportPlan? {
+    val row = r.row
+    if (row.adult) return null
+    if (!row.started) {
+        if (existing != null || row.status != "PLANNING") return null
+        return ImportPlan(WatchStatus.PLANNED, emptyMap(), null, row.updatedAt * 1000)
+    }
+    val had = if (existing == null || existing.status == WatchStatus.PLANNED) 0 else existing.progress
+    val theirs = if (row.finished) r.chapters ?: row.progress else r.chapters?.let { row.progress.coerceAtMost(it) } ?: row.progress
+    val chapters = maxOf(had, theirs)
+    val complete = r.chapters != null && r.chapters > 0 && chapters >= r.chapters
+    val status = when {
+        complete || row.status == "COMPLETED" -> WatchStatus.WATCHED
+        else -> WatchStatus.WATCHING
+    }
+    val rating = existing?.rating ?: row.score.takeIf { it > 0 }?.coerceIn(1, 100)
+    if (existing != null && existing.status == status && existing.rating == rating && had == chapters) return null
+    return ImportPlan(status, mapOf(row.mediaId to chapters), rating, maxOf(existing?.updatedAt ?: 0, row.updatedAt * 1000))
+}
 
 /**
  * Works out what one show should look like after bringing in its AniList rows. Null means leave it

@@ -93,6 +93,9 @@ import com.kumo.anime.ui.Card
 import com.kumo.anime.ui.Cover
 import com.kumo.anime.ui.EmptyState
 import com.kumo.anime.ui.LocalSnackbar
+import com.kumo.anime.data.Friend
+import com.kumo.anime.data.Kind
+import com.kumo.anime.data.label
 import com.kumo.anime.ui.ProgressBar
 import com.kumo.anime.ui.parseHex
 import com.kumo.anime.ui.statusColor
@@ -297,6 +300,9 @@ private fun DetailContent(anime: Anime, onOpenUser: (String) -> Unit) {
                 )
             }
 
+            // Once every season is known, so a service that only carries a later season is listed too.
+            loaded?.let { WhereTo("Where to watch", anime.id, it.memberIds.toList()) }
+
             if (signedIn) {
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     SendKind.entries.forEach { kind ->
@@ -349,7 +355,11 @@ private fun DetailContent(anime: Anime, onOpenUser: (String) -> Unit) {
         }
     }
 
-    sheet?.let { kind -> SendSheet(kind, anime, friendEntries, onDismiss = { sheet = null }) }
+    sheet?.let { kind ->
+        SendSheet(kind, Kind.ANIME, anime.title, friendEntries, onDismiss = { sheet = null }) { friend, note ->
+            if (kind == SendKind.TOGETHER) social.suggest(friend, anime, note) else social.recommend(friend, anime, note)
+        }
+    }
     if (rating) {
         RatingDialog(
             current = entry?.rating,
@@ -379,7 +389,7 @@ private fun DetailContent(anime: Anime, onOpenUser: (String) -> Unit) {
 }
 
 @Composable
-private fun RatingRow(rating: Int?, onClick: () -> Unit) {
+internal fun RatingRow(rating: Int?, onClick: () -> Unit) {
     val shape = RoundedCornerShape(12.dp)
     Row(
         Modifier.fillMaxWidth().height(46.dp).clip(shape).border(1.dp, Hairline, shape)
@@ -404,7 +414,7 @@ private fun RatingRow(rating: Int?, onClick: () -> Unit) {
 }
 
 @Composable
-private fun RatingDialog(current: Int?, onDismiss: () -> Unit, onSet: (Int?) -> Unit) {
+internal fun RatingDialog(current: Int?, onDismiss: () -> Unit, onSet: (Int?) -> Unit) {
     var value by remember { mutableStateOf((current ?: 75).toFloat()) }
     val score = value.roundToInt().coerceIn(1, 100)
     AlertDialog(
@@ -439,10 +449,20 @@ private fun RatingDialog(current: Int?, onDismiss: () -> Unit, onSet: (Int?) -> 
     )
 }
 
-/** The two things you can send a friend from a show's page. */
-private enum class SendKind(val title: String, val icon: ImageVector, val blurb: String, val hint: String) {
+/** The two things you can send a friend from a show's or a manga's page. */
+internal enum class SendKind(val title: String, val icon: ImageVector, val blurb: String, val hint: String) {
     TOGETHER("Watch together", Icons.Outlined.Groups, "Suggest watching %s with a friend.", "friday night?"),
-    RECOMMEND("Recommend", Icons.Outlined.Recommend, "Tell a friend they should watch %s.", "you'd love this"),
+    RECOMMEND("Recommend", Icons.Outlined.Recommend, "Tell a friend they should watch %s.", "you'd love this");
+
+    fun title(media: Kind) = if (this == TOGETHER && media == Kind.MANGA) "Read together" else title
+
+    fun blurb(media: Kind) = when {
+        media == Kind.ANIME -> blurb
+        this == TOGETHER -> "Suggest reading %s with a friend."
+        else -> "Tell a friend they should read %s."
+    }
+
+    fun hint(media: Kind) = if (this == TOGETHER && media == Kind.MANGA) "a chapter a day?" else hint
 }
 
 @Composable
@@ -525,7 +545,7 @@ private fun SeasonList(series: Series, watched: Map<Int, Int>, onPick: (Int) -> 
 }
 
 @Composable
-private fun StatusChoice(status: WatchStatus, selected: Boolean, modifier: Modifier, onClick: () -> Unit) {
+internal fun StatusChoice(status: WatchStatus, selected: Boolean, modifier: Modifier, media: Kind = Kind.ANIME, onClick: () -> Unit) {
     val shape = RoundedCornerShape(12.dp)
     Row(
         modifier.height(44.dp).clip(shape)
@@ -537,7 +557,7 @@ private fun StatusChoice(status: WatchStatus, selected: Boolean, modifier: Modif
         Icon(statusIcon(status), null, Modifier.size(16.dp), tint = if (selected) OnAccent else TextDim)
         Spacer(Modifier.width(6.dp))
         Text(
-            if (status == WatchStatus.PLANNED) "Want" else status.label,
+            if (status == WatchStatus.PLANNED) "Want" else status.label(media),
             style = MaterialTheme.typography.labelLarge,
             color = if (selected) OnAccent else TextDim,
         )
@@ -615,7 +635,7 @@ private fun EpisodeTracker(
 }
 
 @Composable
-private fun StepButton(icon: androidx.compose.ui.graphics.vector.ImageVector, label: String, primary: Boolean = false, onClick: () -> Unit) {
+internal fun StepButton(icon: androidx.compose.ui.graphics.vector.ImageVector, label: String, primary: Boolean = false, onClick: () -> Unit) {
     Box(
         Modifier.size(38.dp).clip(RoundedCornerShape(10.dp))
             .background(if (primary) Accent else Surface2).clickable(onClick = onClick),
@@ -626,7 +646,7 @@ private fun StepButton(icon: androidx.compose.ui.graphics.vector.ImageVector, la
 }
 
 @Composable
-private fun SetEpisodeDialog(title: String, current: Int, total: Int?, onDismiss: () -> Unit, onSet: (Int) -> Unit) {
+internal fun SetEpisodeDialog(title: String, current: Int, total: Int?, onDismiss: () -> Unit, onSet: (Int) -> Unit) {
     // Starts with the current number selected, so typing replaces it.
     var field by remember {
         mutableStateOf(TextFieldValue(current.toString(), selection = TextRange(0, current.toString().length)))
@@ -655,7 +675,10 @@ private fun SetEpisodeDialog(title: String, current: Int, total: Int?, onDismiss
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-private fun SendSheet(kind: SendKind, anime: Anime, friendEntries: List<FriendEntry>, onDismiss: () -> Unit) {
+internal fun SendSheet(
+    kind: SendKind, media: Kind, title: String, friendEntries: List<FriendEntry>,
+    onDismiss: () -> Unit, send: suspend (Friend, String) -> Unit,
+) {
     val social = Graph.social
     val friends by social.friends.collectAsStateWithLifecycle()
     var note by remember { mutableStateOf("") }
@@ -664,12 +687,12 @@ private fun SendSheet(kind: SendKind, anime: Anime, friendEntries: List<FriendEn
     val snackbar = LocalSnackbar.current
     ModalBottomSheet(onDismissRequest = onDismiss, containerColor = Bg) {
         Column(Modifier.padding(horizontal = 20.dp).padding(bottom = 24.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-            Text(kind.title, style = MaterialTheme.typography.titleLarge)
-            Text(kind.blurb.format(anime.title), color = TextDim, style = MaterialTheme.typography.bodyMedium)
+            Text(kind.title(media), style = MaterialTheme.typography.titleLarge)
+            Text(kind.blurb(media).format(title), color = TextDim, style = MaterialTheme.typography.bodyMedium)
             OutlinedTextField(
                 value = note,
                 onValueChange = { note = it.take(140) },
-                placeholder = { Text(kind.hint) },
+                placeholder = { Text(kind.hint(media)) },
                 label = { Text("Note (optional)") },
                 singleLine = true,
                 shape = RoundedCornerShape(12.dp),
@@ -687,16 +710,14 @@ private fun SendSheet(kind: SendKind, anime: Anime, friendEntries: List<FriendEn
                         Spacer(Modifier.width(12.dp))
                         Column(Modifier.weight(1f)) {
                             Text("@${f.username}", style = MaterialTheme.typography.labelLarge)
-                            if (theirs != null) Text(theirs.status.label, style = MaterialTheme.typography.labelSmall, color = TextDim)
+                            if (theirs != null) Text(theirs.status.label(media), style = MaterialTheme.typography.labelSmall, color = TextDim)
                         }
                         Button(
                             onClick = {
                                 if (sending != null) return@Button
                                 sending = f.uid
                                 scope.launch {
-                                    val ok = runCatching {
-                                        if (kind == SendKind.TOGETHER) social.suggest(f, anime, note) else social.recommend(f, anime, note)
-                                    }.isSuccess
+                                    val ok = runCatching { send(f, note) }.isSuccess
                                     sending = null
                                     if (ok) onDismiss()
                                     snackbar.showSnackbar(if (ok) "Sent to @${f.username}" else "Couldn't send. Try again.")

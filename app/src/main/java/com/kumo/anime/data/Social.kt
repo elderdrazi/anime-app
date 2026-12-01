@@ -10,6 +10,8 @@ import com.google.firebase.firestore.FieldValue
 import com.google.firebase.firestore.Source
 import com.google.firebase.firestore.DocumentReference
 import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.filterNotNull
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
 import java.util.Calendar
 import kotlin.math.roundToInt
@@ -105,6 +107,8 @@ data class Entry(
     val rating: Int? = null,
     /** Episodes seen in each season, film or special, by its id. Null on entries saved before 1.3. */
     val seen: Map<Int, Int>? = null,
+    /** Anime or manga. For manga, [animeId] is the manga's id and [progress] counts chapters. */
+    val kind: Kind = Kind.ANIME,
 )
 
 /** A person's best-rated shows, highest first. */
@@ -187,6 +191,8 @@ data class Notice(
     val createdAt: Long,
     val read: Boolean,
     val handled: Boolean,
+    /** Whether [animeId] is an anime or a manga. */
+    val kind: Kind = Kind.ANIME,
 )
 
 data class Suggestion(
@@ -200,6 +206,7 @@ data class Suggestion(
     val cover: String?,
     val status: String,
     val createdAt: Long,
+    val kind: Kind = Kind.ANIME,
 ) {
     fun partnerName(me: String) = if (fromUid == me) toName else fromName
     fun partnerUid(me: String) = if (fromUid == me) toUid else fromUid
@@ -243,10 +250,27 @@ class Social(private val app: Context) {
     /** False until your list has arrived from the database, so an empty list isn't mistaken for a real one. */
     val listReady: StateFlow<Boolean> = _listReady.asStateFlow()
 
-    val myEntries: StateFlow<List<Entry>> = whenReady(emptyList()) { me ->
+    /** Everything on your lists, anime and manga together, from the one place they're saved. */
+    private val loadedMine: StateFlow<List<Entry>?> = whenReady<List<Entry>?>(null) { me ->
         _listReady.value = false
         entriesOf(me.uid).onEach { _listReady.value = true }
     }
+    private val allMine: StateFlow<List<Entry>> =
+        loadedMine.map { it.orEmpty() }.stateIn(scope, SharingStarted.Eagerly, emptyList())
+
+    /**
+     * Your lists, anime and manga, waiting for them to arrive if they haven't yet. For work that
+     * starts cold, like the background check, where an empty list would be mistaken for the real one.
+     */
+    suspend fun entriesNow(): List<Entry> = loadedMine.filterNotNull().first()
+
+    /** Your anime list. */
+    val myEntries: StateFlow<List<Entry>> =
+        allMine.map { list -> list.filter { it.kind == Kind.ANIME } }.stateIn(scope, SharingStarted.Eagerly, emptyList())
+
+    /** Your manga list. */
+    val myManga: StateFlow<List<Entry>> =
+        allMine.map { list -> list.filter { it.kind == Kind.MANGA } }.stateIn(scope, SharingStarted.Eagerly, emptyList())
 
     /** Your saved progress: counters, unlocked achievements, level and chosen border. */
     val record: StateFlow<Record> = whenReady(Record()) { me ->
@@ -285,6 +309,10 @@ class Social(private val app: Context) {
     private val _friendRatings = MutableStateFlow<Map<Int, FriendPick>>(emptyMap())
     /** Every show at least one friend has rated, by show id. Read when the app opens and on request. */
     val friendRatings: StateFlow<Map<Int, FriendPick>> = _friendRatings.asStateFlow()
+
+    private val _friendMangaRatings = MutableStateFlow<Map<Int, FriendPick>>(emptyMap())
+    /** The same for manga. */
+    val friendMangaRatings: StateFlow<Map<Int, FriendPick>> = _friendMangaRatings.asStateFlow()
     private var ratingsJob: Job? = null
 
     /** Reads friends' ratings again, for a pull-to-refresh style update. */
@@ -302,7 +330,8 @@ class Social(private val app: Context) {
                     .getOrNull()?.documents?.mapNotNull(::toEntry)?.map { f to it }.orEmpty()
             }
         }.awaitAll().flatten()
-        _friendRatings.value = friendPicks(rated)
+        _friendRatings.value = friendPicks(rated.filter { it.second.kind == Kind.ANIME })
+        _friendMangaRatings.value = friendPicks(rated.filter { it.second.kind == Kind.MANGA })
     }
 
     private var upgrading = false
@@ -665,7 +694,7 @@ class Social(private val app: Context) {
         val uid = myUid ?: throw AccountException("You're not signed in.")
         // Read from the database rather than the live list: just after launch the live list may not
         // have arrived yet, and merging into an empty one would overwrite what's saved.
-        val mine = entryDocs(uid).get().await().documents.mapNotNull(::toEntry)
+        val mine = entryDocs(uid).get().await().documents.mapNotNull(::toEntry).filter { it.kind == Kind.ANIME }
         val byId = rows.associateBy { it.mediaId }
         AniList.warm(changed)
         val shows = AniList.rootsOf(changed).values.distinct()
@@ -790,6 +819,15 @@ class Social(private val app: Context) {
     /** Puts a show from a suggestion or recommendation on "Want to watch", unless it's already tracked. */
     private suspend fun addPlanned(batch: com.google.firebase.firestore.WriteBatch, uid: String, n: Notice) {
         val id = n.animeId ?: return
+        if (n.kind == Kind.MANGA) {
+            if (myManga.value.any { it.animeId == id }) return
+            val known = AniList.cachedManga(id)
+            batch.set(
+                mangaDoc(uid, id),
+                mangaMap(id, known?.title ?: n.title ?: "", known?.cover ?: n.cover, WatchStatus.PLANNED, 0, known?.chapters, null, now()),
+            )
+            return
+        }
         // Older versions send a season's id; file it under its show when that can be looked up.
         val showId = runCatching { AniList.rootsOf(listOf(id))[id] }.getOrNull()
         val key = showId ?: id
@@ -883,7 +921,7 @@ class Social(private val app: Context) {
         batch.update(db.collection("suggestions").document(sid), mapOf("status" to if (accept) "accepted" else "declined"))
         batch.set(
             noticeRef(n.fromUid),
-            noticeMap(NoticeType.SUGGESTION_REPLY, me, n.animeId, n.title, n.cover) + ("accepted" to accept),
+            noticeMap(NoticeType.SUGGESTION_REPLY, me, n.animeId, n.title, n.cover, kind = n.kind) + ("accepted" to accept),
         )
         batch.update(noticeDoc(n.id), mapOf("handled" to true, "read" to true))
         if (accept) addPlanned(batch, me.uid, n)
@@ -928,14 +966,165 @@ class Social(private val app: Context) {
     private fun noticeDoc(id: String) =
         db.collection("users").document(myUid!!).collection("notifications").document(id)
 
+    /**
+     * A notice for someone's inbox. Manga notices get their own type names and keep the id under
+     * "mangaId", so versions of the app from before manga existed show them as a plain "sent you
+     * something" instead of opening an anime page for a manga's id.
+     */
     private fun noticeMap(
         type: String, from: Profile, animeId: Int? = null, title: String? = null,
-        cover: String? = null, message: String? = null,
+        cover: String? = null, message: String? = null, kind: Kind = Kind.ANIME,
     ): Map<String, Any?> = mapOf(
-        "type" to type, "fromUid" to from.uid, "fromName" to from.username,
-        "animeId" to animeId, "title" to title, "cover" to cover, "message" to message,
+        "type" to if (kind == Kind.MANGA) MANGA_PREFIX + type else type,
+        "fromUid" to from.uid, "fromName" to from.username,
+        (if (kind == Kind.MANGA) "mangaId" else "animeId") to animeId,
+        "title" to title, "cover" to cover, "message" to message,
         "createdAt" to now(), "read" to false, "handled" to false,
     )
+
+    // ---- manga ----
+    // Manga sit beside anime in the same place, under ids starting with "m" and without an
+    // "animeId", which is what makes older versions of the app pass over them.
+
+    private fun mangaDoc(uid: String, id: Int) = entryDocs(uid).document("m$id")
+
+    private fun mangaMap(
+        id: Int, title: String, cover: String?, status: WatchStatus, progress: Int, total: Int?, rating: Int?, updatedAt: Long,
+    ) = mapOf(
+        "mangaId" to id, "kind" to Kind.MANGA.key, "title" to title, "cover" to cover, "status" to status.key,
+        "progress" to progress, "total" to total, "rating" to rating, "v" to 2, "updatedAt" to updatedAt,
+    )
+
+    /** Your entry for a manga, if it's on your list. */
+    fun mangaEntry(id: Int): Entry? = myManga.value.firstOrNull { it.animeId == id }
+
+    /** Puts a manga on one of your lists, or takes it off with null. */
+    suspend fun setMangaStatus(m: Manga, status: WatchStatus?) {
+        val uid = myUid ?: return
+        if (status == null) {
+            mangaDoc(uid, m.id).delete().await()
+            return
+        }
+        val old = mangaEntry(m.id)
+        val had = old?.progress ?: 0
+        val chapters = when (status) {
+            WatchStatus.WATCHED -> m.chapters ?: had
+            WatchStatus.PLANNED -> 0
+            // Picking a finished series back up starts it again; otherwise carry on from where you were.
+            WatchStatus.WATCHING -> if (old?.status == WatchStatus.WATCHED && m.chapters != null && had >= m.chapters) 0 else had
+        }
+        mangaDoc(uid, m.id).set(mangaMap(m.id, m.title, m.cover, status, chapters, m.chapters, old?.rating, now())).await()
+    }
+
+    /** Your own score for a manga on your list, or null to clear it. Doesn't count as activity. */
+    suspend fun setMangaRating(m: Manga, rating: Int?) {
+        val uid = myUid ?: return
+        val e = mangaEntry(m.id) ?: return
+        mangaDoc(uid, m.id)
+            .set(mangaMap(m.id, m.title, m.cover, e.status, e.progress, m.chapters ?: e.total, rating?.coerceIn(1, 100), e.updatedAt))
+            .await()
+    }
+
+    /**
+     * Saves which chapter you're on. Reaching the last chapter of a finished series marks it read,
+     * and friends whose chapter you pass are told.
+     */
+    suspend fun setMangaProgress(m: Manga, chapter: Int, friendEntries: List<FriendEntry>) {
+        val uid = myUid ?: return
+        val me = me ?: return
+        val old = mangaEntry(m.id)
+        val ch = (m.chapters?.let { chapter.coerceAtMost(it) } ?: chapter).coerceAtLeast(0)
+        val status = if (m.chapters != null && ch >= m.chapters) WatchStatus.WATCHED else WatchStatus.WATCHING
+        val batch = db.batch()
+        batch.set(mangaDoc(uid, m.id), mangaMap(m.id, m.title, m.cover, status, ch, m.chapters, old?.rating, now()))
+        val was = old?.progress ?: 0
+        friendEntries.filter { it.entry.status == WatchStatus.WATCHING && it.entry.progress in (was + 1)..ch }
+            .forEach { fe ->
+                batch.set(
+                    noticeRef(fe.friend.uid),
+                    noticeMap(NoticeType.CAUGHT_UP, me, m.id, m.title, m.cover, "Chapter $ch", Kind.MANGA),
+                )
+            }
+        batch.commit().await()
+    }
+
+    /** Each friend's entry for a manga. */
+    suspend fun friendMangaEntries(id: Int): List<FriendEntry> = coroutineScope {
+        friends.value.map { f ->
+            async {
+                runCatching { mangaDoc(f.uid, id).get().await() }.getOrNull()
+                    ?.takeIf { it.exists() }?.let(::toEntry)?.let { FriendEntry(f, it) }
+            }
+        }.awaitAll().filterNotNull()
+    }
+
+    /** "Read together": the manga version of a watch-together suggestion. */
+    suspend fun suggestManga(friend: Friend, m: Manga, message: String?) {
+        val me = me ?: return
+        val ref = db.collection("suggestions").document()
+        val note = message?.takeIf { it.isNotBlank() }
+        val batch = db.batch()
+        batch.set(
+            ref,
+            mapOf(
+                "fromUid" to me.uid, "fromName" to me.username,
+                "toUid" to friend.uid, "toName" to friend.username,
+                "participants" to listOf(me.uid, friend.uid),
+                "mangaId" to m.id, "kind" to Kind.MANGA.key, "title" to m.title, "cover" to m.cover,
+                "message" to note, "status" to "pending", "createdAt" to now(),
+            ),
+        )
+        batch.set(
+            noticeRef(friend.uid),
+            noticeMap(NoticeType.SUGGESTION, me, m.id, m.title, m.cover, note, Kind.MANGA) + ("suggestionId" to ref.id),
+        )
+        batch.commit().await()
+    }
+
+    suspend fun recommendManga(friend: Friend, m: Manga, message: String?) {
+        val me = me ?: return
+        noticeRef(friend.uid)
+            .set(noticeMap(NoticeType.RECOMMENDATION, me, m.id, m.title, m.cover, message?.takeIf { it.isNotBlank() }, Kind.MANGA))
+            .await()
+        userDoc(me.uid).update("stats.recs", FieldValue.increment(1))
+    }
+
+    /**
+     * Brings rows from an AniList manga list into yours. Like the anime import it only ever adds:
+     * the higher chapter count wins, a rating you gave here stays, dropped series are left out and
+     * nobody is notified. [changed] are the AniList ids to act on.
+     */
+    suspend fun importManga(rows: List<MangaRow>, changed: Set<Int>): ImportResult {
+        val uid = myUid ?: throw AccountException("You're not signed in.")
+        val mine = entryDocs(uid).get().await().documents.mapNotNull(::toEntry)
+            .filter { it.kind == Kind.MANGA }.associateBy { it.animeId }
+        var added = 0
+        var updated = 0
+        var leftOut = 0
+        var batch = db.batch()
+        var waiting = 0
+        for (r in rows) {
+            if (r.row.mediaId !in changed) continue
+            val existing = mine[r.row.mediaId]
+            val plan = planMangaImport(r, existing)
+            if (plan == null) {
+                if (existing == null) leftOut++
+                continue
+            }
+            batch.set(
+                mangaDoc(uid, r.row.mediaId),
+                mangaMap(r.row.mediaId, r.title, r.cover, plan.status, plan.seen.values.firstOrNull() ?: 0, r.chapters, plan.rating, plan.updatedAt),
+            )
+            if (existing == null) added++ else updated++
+            if (++waiting >= 300) {
+                batch.commit().await()
+                batch = db.batch()
+                waiting = 0
+            }
+        }
+        if (waiting > 0) batch.commit().await()
+        return ImportResult(added, updated, leftOut)
+    }
 
     private fun entryMap(
         id: Int, title: String, cover: String?, status: WatchStatus, progress: Int, total: Int?,
@@ -956,12 +1145,15 @@ class Social(private val app: Context) {
 
     companion object {
         private const val TAG = "Social"
+        private const val MANGA_PREFIX = "manga_"
         private fun now() = System.currentTimeMillis()
 
         fun toEntry(d: DocumentSnapshot): Entry? {
             val status = WatchStatus.of(d.getString("status")) ?: return null
+            val mangaId = d.getLong("mangaId")?.toInt()
             return Entry(
-                animeId = d.getLong("animeId")?.toInt() ?: d.id.toIntOrNull() ?: return null,
+                animeId = mangaId ?: d.getLong("animeId")?.toInt() ?: d.id.toIntOrNull() ?: return null,
+                kind = if (mangaId != null) Kind.MANGA else Kind.ANIME,
                 title = d.getString("title") ?: "",
                 cover = d.getString("cover"),
                 status = status,
@@ -1003,14 +1195,16 @@ class Social(private val app: Context) {
         }
 
         fun toNotice(d: DocumentSnapshot): Notice? {
-            val type = d.getString("type") ?: return null
+            val raw = d.getString("type") ?: return null
             val fromUid = d.getString("fromUid") ?: return null
+            val manga = raw.startsWith(MANGA_PREFIX)
             return Notice(
             id = d.id,
-            type = type,
+            type = raw.removePrefix(MANGA_PREFIX),
+            kind = if (manga) Kind.MANGA else Kind.ANIME,
             fromUid = fromUid,
             fromName = d.getString("fromName") ?: "someone",
-            animeId = d.getLong("animeId")?.toInt(),
+            animeId = (if (manga) d.getLong("mangaId") else d.getLong("animeId"))?.toInt(),
             title = d.getString("title"),
             cover = d.getString("cover"),
             message = d.getString("message"),
@@ -1025,9 +1219,11 @@ class Social(private val app: Context) {
         fun toSuggestion(d: DocumentSnapshot): Suggestion? {
             val fromUid = d.getString("fromUid") ?: return null
             val toUid = d.getString("toUid") ?: return null
-            val animeId = d.getLong("animeId")?.toInt() ?: return null
+            val mangaId = d.getLong("mangaId")?.toInt()
+            val animeId = mangaId ?: d.getLong("animeId")?.toInt() ?: return null
             return Suggestion(
             id = d.id,
+            kind = if (mangaId != null) Kind.MANGA else Kind.ANIME,
             fromUid = fromUid,
             fromName = d.getString("fromName") ?: "",
             toUid = toUid,

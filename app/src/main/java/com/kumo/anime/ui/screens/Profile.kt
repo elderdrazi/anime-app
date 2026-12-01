@@ -2,6 +2,10 @@ package com.kumo.anime.ui.screens
 
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import com.kumo.anime.data.Kind
+import com.kumo.anime.data.Section
+import com.kumo.anime.data.label
+import com.kumo.anime.ui.ModeSwitch
 import androidx.compose.material.icons.outlined.MoreVert
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.DropdownMenu
@@ -63,11 +67,19 @@ import com.kumo.anime.ui.theme.TextDim
 import kotlinx.coroutines.launch
 
 @Composable
-fun ProfileScreen(uid: String, onBack: () -> Unit, onOpen: (Int) -> Unit, onAchievements: (String) -> Unit) {
+fun ProfileScreen(
+    uid: String, onBack: () -> Unit, onOpen: (Int) -> Unit, onAchievements: (String) -> Unit, onOpenManga: (Int) -> Unit = {},
+) {
     val social = Graph.social
     val profile by produceState<Profile?>(null, uid) { value = runCatching { social.profile(uid) }.getOrNull() }
-    val entries by remember(uid) { social.entriesOf(uid) }.collectAsStateWithLifecycle(emptyList())
-    val mine by social.myEntries.collectAsStateWithLifecycle()
+    // Their anime and manga arrive together; the switch at the top picks which half is showing.
+    val kind by Section.kind.collectAsStateWithLifecycle()
+    val everything by remember(uid) { social.entriesOf(uid) }.collectAsStateWithLifecycle(emptyList())
+    val entries = remember(everything, kind) { everything.filter { it.kind == kind } }
+    val myAnime by social.myEntries.collectAsStateWithLifecycle()
+    val myManga by social.myManga.collectAsStateWithLifecycle()
+    val mine = if (kind == Kind.MANGA) myManga else myAnime
+    val open = if (kind == Kind.MANGA) onOpenManga else onOpen
     val friends by social.friends.collectAsStateWithLifecycle()
     val isMe = uid == social.myUid
     val isFriend = friends.any { it.uid == uid }
@@ -90,8 +102,10 @@ fun ProfileScreen(uid: String, onBack: () -> Unit, onOpen: (Int) -> Unit, onAchi
     Column(Modifier.fillMaxSize().statusBarsPadding()) {
         Row(Modifier.fillMaxWidth().padding(4.dp)) {
             IconButton(onClick = onBack) { Icon(Icons.AutoMirrored.Outlined.ArrowBack, "Back") }
-            Spacer(Modifier.weight(1f))
+            Box(Modifier.weight(1f).padding(top = 5.dp), contentAlignment = Alignment.Center) { ModeSwitch() }
             val p = profile
+            // Keeps the switch centred when there's no menu on the right.
+            if (isMe || p == null || social.myUid == null) Spacer(Modifier.width(48.dp))
             if (!isMe && p != null && social.myUid != null) {
                 Box {
                     IconButton(onClick = { menu = true }) { Icon(Icons.Outlined.MoreVert, "More") }
@@ -138,8 +152,8 @@ fun ProfileScreen(uid: String, onBack: () -> Unit, onOpen: (Int) -> Unit, onAchi
                     Spacer(Modifier.height(12.dp))
                     Text(if (name.isEmpty()) "" else "@$name", style = MaterialTheme.typography.headlineSmall)
                     Text(
-                        "${entries.count { it.status == WatchStatus.WATCHED }} watched · " +
-                            "${entries.count { it.status == WatchStatus.PLANNED }} want to watch",
+                        "${entries.count { it.status == WatchStatus.WATCHED }} ${WatchStatus.WATCHED.label(kind).lowercase()} · " +
+                            "${entries.count { it.status == WatchStatus.PLANNED }} ${WatchStatus.PLANNED.label(kind).lowercase()}",
                         style = MaterialTheme.typography.bodySmall, color = TextDim,
                     )
                     Spacer(Modifier.height(14.dp))
@@ -174,12 +188,12 @@ fun ProfileScreen(uid: String, onBack: () -> Unit, onOpen: (Int) -> Unit, onAchi
             }
             if (top.isNotEmpty()) {
                 item(span = { GridItemSpan(maxLineSpan) }) {
-                    TopTen(top, onOpen, "Ratings  ·  ${top.size}")
+                    TopTen(top, open, "Ratings  ·  ${top.size}")
                 }
             }
             if (!isMe && bothWatching.isNotEmpty()) {
                 item(span = { GridItemSpan(maxLineSpan) }) {
-                    SharedRow("You're both watching", bothWatching, onOpen) { theirs ->
+                    SharedRow(if (kind == Kind.MANGA) "You're both reading" else "You're both watching", bothWatching, open) { theirs ->
                         val my = myById[theirs.animeId]?.progress ?: 0
                         when {
                             my > theirs.progress -> "You're ${my - theirs.progress} ahead"
@@ -191,10 +205,14 @@ fun ProfileScreen(uid: String, onBack: () -> Unit, onOpen: (Int) -> Unit, onAchi
             }
             if (!isMe && bothWant.isNotEmpty()) {
                 item(span = { GridItemSpan(maxLineSpan) }) {
-                    SharedRow("You both want to watch", bothWant, onOpen) { null }
+                    SharedRow(if (kind == Kind.MANGA) "You both want to read" else "You both want to watch", bothWant, open) { null }
                 }
             }
-            entryTabs(entries, tab, { tab = it }, onOpen, emptyTitle = { "Nothing here yet" }, emptyBody = "When they add shows, they'll appear here.")
+            entryTabs(
+                entries, tab, { tab = it }, open, emptyTitle = { "Nothing here yet" },
+                emptyBody = if (kind == Kind.MANGA) "When they add manga, it'll appear here." else "When they add shows, they'll appear here.",
+                kind = kind,
+            )
         }
     }
 

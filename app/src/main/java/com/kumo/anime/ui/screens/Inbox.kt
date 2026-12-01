@@ -40,6 +40,7 @@ import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.kumo.anime.Graph
+import com.kumo.anime.data.Kind
 import com.kumo.anime.data.Notice
 import com.kumo.anime.data.NoticeType
 import com.kumo.anime.data.Session
@@ -58,7 +59,7 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
 @Composable
-fun InboxScreen(onOpen: (Int) -> Unit, onOpenUser: (String) -> Unit) {
+fun InboxScreen(onOpen: (Int) -> Unit, onOpenUser: (String) -> Unit, onOpenManga: (Int) -> Unit = {}) {
     val social = Graph.social
     val session by social.session.collectAsStateWithLifecycle()
     if (session !is Session.Ready) {
@@ -79,13 +80,13 @@ fun InboxScreen(onOpen: (Int) -> Unit, onOpenUser: (String) -> Unit) {
         ScreenTitle("Inbox")
         if (notices.isEmpty()) {
             Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                EmptyState("All quiet", "Friend requests and watch-together suggestions show up here.")
+                EmptyState("All quiet", "Friend requests, recommendations and watch-together suggestions show up here.")
             }
             return
         }
         LazyColumn(contentPadding = PaddingValues(horizontal = 16.dp, vertical = 4.dp)) {
             items(notices, key = { it.id }) { n ->
-                NoticeRow(n, onOpen, onOpenUser)
+                NoticeRow(n, if (n.kind == Kind.MANGA) onOpenManga else onOpen, onOpenUser)
                 HorizontalDivider(color = Hairline, thickness = 0.5.dp)
             }
         }

@@ -39,6 +39,7 @@ class CheckJob : JobService() {
             runCatching { checkForUpdate(applicationContext) }
             // Picks up episodes logged on AniList (by hand or by a tracker add-on) while Kumo is closed.
             runCatching { AniListSync.syncInBackground(ANILIST_EVERY) }
+            runCatching { Episodes.check(applicationContext) }.onFailure { Log.w(TAG, "episode check failed", it) }
             val retry = runCatching { checkInbox(applicationContext) }.isFailure
             jobFinished(params, retry)
         }

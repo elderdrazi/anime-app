@@ -3,6 +3,9 @@
 An Android app for sharing what anime you've watched, what you want to watch, and how far along you are, then picking shows to watch with friends.
 
 - **Discover:** every anime on AniList, one card per show. Sort by Popular, Trending, Top rated, Airing or Upcoming, filter by genre or theme (Isekai, Shounen, School and so on), or search. Each show has its cover art, banner and full synopsis.
+- **Manga:** a slider at the top flips the whole app between Anime and Manga. The manga half has its own Discover, Reading / Want to read / Read lists, chapter tracking, ratings, friends' favorites, recommendations, "Read together" and profile view. The catalogue is AniList's: Japanese manga, Korean manhwa, Chinese manhua and light novels, including series with no official English release (shown under their romanised titles). An AniList sync brings a manga list in too.
+- **Where to watch / read:** each show and manga lists the official services that carry it, as recorded by AniList, with a link to its page on each.
+- **New episode alerts:** a notification when a show on your Watching or Watched list airs a new episode, checked in the background. On by default, with a switch on the Profile tab.
 - **Seasons in one place:** AniList lists every season, film and special separately. Kumo follows their prequel/sequel links and folds them into one show, listed in release order on the show's page.
 - **My list:** Want to watch, Watching and Watched. Each season, film and OVA is ticked on its own, so you can skip an OVA between two seasons. The tracker follows the furthest point you've reached ("Season 2 · Episode 5"), and finishing the newest released season marks a show watched.
 - **Updates from inside the app:** Kumo checks GitHub for a newer release at launch. The Profile tab shows an Update button that downloads it and opens Android's install prompt.

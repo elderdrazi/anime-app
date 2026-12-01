@@ -120,12 +120,16 @@ data class Stats(
     val email: Boolean = false,
     val anilist: Boolean = false,
     val level: Int = 1,
+    // Manga earns XP towards the same level. The achievements themselves are about anime.
+    val chapters: Int = 0,
+    val mangaRead: Int = 0,
+    val mangaRated: Int = 0,
 )
 
 /** Builds the stats from a list and everything known about the person. [year] is the current year. */
 fun statsOf(
     entries: List<Entry>, meta: Map<Int, ShowMeta>, friends: Int, together: Int, tracked: Tracked,
-    photo: Boolean, email: Boolean, anilist: Boolean, year: Int,
+    photo: Boolean, email: Boolean, anilist: Boolean, year: Int, manga: List<Entry> = emptyList(),
 ): Stats {
     val started = entries.filter { it.status != WatchStatus.PLANNED }
     val known = started.mapNotNull { meta[it.animeId] }
@@ -167,6 +171,9 @@ fun statsOf(
         photo = photo,
         email = email,
         anilist = anilist,
+        chapters = manga.filter { it.status != WatchStatus.PLANNED }.sumOf { it.progress },
+        mangaRead = manga.count { it.status == WatchStatus.WATCHED },
+        mangaRated = manga.count { it.rating != null },
     )
 }
 
@@ -175,6 +182,8 @@ fun statsOf(
 const val XP_PER_EPISODE = 4
 const val XP_PER_SHOW = 60
 const val XP_PER_RATING = 10
+const val XP_PER_CHAPTER = 1
+const val XP_PER_MANGA = 40
 
 /** Total XP needed to reach a level. Each level takes a little more than the one before. */
 fun xpForLevel(level: Int): Int {
@@ -221,6 +230,7 @@ fun evaluate(base: Stats, already: Set<String>): Standing {
     while (true) {
         val unlocked = already + ACHIEVEMENTS.filter { it.value(stats) >= it.goal }.map { it.id }
         val xp = stats.episodes * XP_PER_EPISODE + stats.completed * XP_PER_SHOW + stats.rated * XP_PER_RATING +
+            stats.chapters * XP_PER_CHAPTER + stats.mangaRead * XP_PER_MANGA + stats.mangaRated * XP_PER_RATING +
             ACHIEVEMENTS.filter { it.id in unlocked }.sumOf { it.tier.xp }
         val level = levelFor(xp)
         if (level <= stats.level) return Standing(stats, unlocked, xp, level)

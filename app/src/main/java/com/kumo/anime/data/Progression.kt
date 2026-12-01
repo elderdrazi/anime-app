@@ -95,7 +95,10 @@ object Progression {
     private val _news = MutableSharedFlow<News>(extraBufferCapacity = 8)
     val news: SharedFlow<News> = _news.asSharedFlow()
 
-    private class Lists(val ready: Boolean, val entries: List<Entry>, val friends: Int, val together: Int, val meta: Map<Int, ShowMeta>)
+    private class Lists(
+        val ready: Boolean, val entries: List<Entry>, val friends: Int, val together: Int, val meta: Map<Int, ShowMeta>,
+        val manga: List<Entry> = emptyList(),
+    )
     private class Person(val uid: String?, val record: Record, val email: Boolean, val link: AniListLink?, val loading: Boolean)
 
     fun start(social: Social) {
@@ -108,7 +111,7 @@ object Progression {
         scope.launch {
             val lists = combine(social.listReady, social.myEntries, social.friends, social.suggestions, ShowInfo.all) { ready, e, f, s, m ->
                 Lists(ready, e, f.size, s.count { it.status == "accepted" }, m)
-            }
+            }.combine(social.myManga) { l, manga -> Lists(l.ready, l.entries, l.friends, l.together, l.meta, manga) }
             val person = combine(social.session, social.record, social.email, AniListSync.link, ShowInfo.loading) { s, r, e, l, busy ->
                 Person((s as? Session.Ready)?.me?.uid, r, e != null, l, busy)
             }
@@ -130,6 +133,7 @@ object Progression {
             lists.entries, lists.meta, lists.friends, lists.together, record.tracked,
             photo = record.photo, email = person.email, anilist = person.link?.uid == uid,
             year = Calendar.getInstance().get(Calendar.YEAR),
+            manga = lists.manga,
         )
         val now = evaluate(stats, record.unlocked.keys)
         _standing.value = now

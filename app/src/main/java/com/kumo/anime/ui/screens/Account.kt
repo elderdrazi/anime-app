@@ -67,7 +67,12 @@ import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.material3.LinearProgressIndicator
 import com.kumo.anime.data.AniListException
 import com.kumo.anime.data.AniListSync
+import androidx.compose.material3.Switch
+import com.kumo.anime.notify.Episodes
 import com.kumo.anime.data.Entry
+import com.kumo.anime.data.Kind
+import com.kumo.anime.data.Section
+import com.kumo.anime.data.label
 import com.kumo.anime.data.Progression
 import com.kumo.anime.data.Session
 import com.kumo.anime.data.SyncState
@@ -96,7 +101,9 @@ import java.util.Locale
 
 /** Your own profile: who you are, your top ten, and your account details. */
 @Composable
-fun AccountScreen(onOpen: (Int) -> Unit, onOpenUser: (String) -> Unit, onAchievements: (String) -> Unit) {
+fun AccountScreen(
+    onOpen: (Int) -> Unit, onOpenUser: (String) -> Unit, onAchievements: (String) -> Unit, onOpenManga: (Int) -> Unit = {},
+) {
     val social = Graph.social
     val session by social.session.collectAsStateWithLifecycle()
     val me = (session as? Session.Ready)?.me
@@ -105,7 +112,11 @@ fun AccountScreen(onOpen: (Int) -> Unit, onOpenUser: (String) -> Unit, onAchieve
         return
     }
     val ctx = LocalContext.current
-    val mine by social.myEntries.collectAsStateWithLifecycle()
+    // The lists, ratings and cover follow the Anime / Manga switch; the account details are shared.
+    val kind by Section.kind.collectAsStateWithLifecycle()
+    val anime by social.myEntries.collectAsStateWithLifecycle()
+    val manga by social.myManga.collectAsStateWithLifecycle()
+    val mine = if (kind == Kind.MANGA) manga else anime
     val email by social.email.collectAsStateWithLifecycle()
     val snackbar = LocalSnackbar.current
     val scope = rememberCoroutineScope()
@@ -196,9 +207,9 @@ fun AccountScreen(onOpen: (Int) -> Unit, onOpenUser: (String) -> Unit, onAchieve
             )
 
             Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                Stat(mine.count { it.status == WatchStatus.WATCHING }, "Watching", Modifier.weight(1f))
-                Stat(mine.count { it.status == WatchStatus.PLANNED }, "Want to watch", Modifier.weight(1f))
-                Stat(mine.count { it.status == WatchStatus.WATCHED }, "Watched", Modifier.weight(1f))
+                ListTabs.forEach { st ->
+                    Stat(mine.count { it.status == st }, st.label(kind), Modifier.weight(1f))
+                }
             }
 
             if (top.isEmpty()) {
@@ -207,14 +218,15 @@ fun AccountScreen(onOpen: (Int) -> Unit, onOpenUser: (String) -> Unit, onAchieve
                         Text("Your ratings", style = MaterialTheme.typography.titleSmall)
                         Spacer(Modifier.height(4.dp))
                         Text(
-                            "Rate shows you're watching or have watched, and they'll be ranked here and on your profile, best first.",
+                            if (kind == Kind.MANGA) "Rate manga you're reading or have read, and they'll be ranked here and on your profile, best first."
+                            else "Rate shows you're watching or have watched, and they'll be ranked here and on your profile, best first.",
                             style = MaterialTheme.typography.bodySmall, color = TextDim,
                         )
                     }
                 }
             } else {
                 // Every show you've rated, best first; the first ten are your top ten.
-                TopTen(top, onOpen, "Your ratings  ·  ${top.size}")
+                TopTen(top, if (kind == Kind.MANGA) onOpenManga else onOpen, "Your ratings  ·  ${top.size}")
             }
 
             Card(padding = PaddingValues(vertical = 4.dp)) {
@@ -243,6 +255,22 @@ fun AccountScreen(onOpen: (Int) -> Unit, onOpenUser: (String) -> Unit, onAchieve
                     style = MaterialTheme.typography.bodySmall, color = TextDim,
                     modifier = Modifier.padding(horizontal = 4.dp),
                 )
+            }
+
+            // New-episode alerts: on unless switched off here. Kept on this phone.
+            Card(padding = PaddingValues(start = 14.dp, end = 10.dp, top = 8.dp, bottom = 8.dp)) {
+                var alerts by remember { mutableStateOf(Episodes.enabled(ctx)) }
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Column(Modifier.weight(1f)) {
+                        Text("New episode alerts", style = MaterialTheme.typography.titleSmall)
+                        Text(
+                            "A notification when a show you're watching or have watched gets a new episode.",
+                            style = MaterialTheme.typography.bodySmall, color = TextDim,
+                        )
+                    }
+                    Spacer(Modifier.width(10.dp))
+                    Switch(checked = alerts, onCheckedChange = { alerts = it; Episodes.setEnabled(ctx, it) })
+                }
             }
 
             AniListCard(me.uid)
@@ -531,13 +559,13 @@ private fun AniListCard(uid: String) {
 
 private fun syncLine(state: SyncState, syncedAt: Long): String = when (state) {
     is SyncState.Running ->
-        if (state.of == 0) "Reading your AniList list…" else "Bringing in ${state.done} of ${state.of} shows…"
+        if (state.of == 0) "Reading your AniList lists…" else "Bringing in ${state.done} of ${state.of} shows…"
     is SyncState.Failed -> state.message
     is SyncState.Done -> {
         val r = state.result
         val did = listOfNotNull(
-            r.added.takeIf { it > 0 }?.let { "added $it ${if (it == 1) "show" else "shows"}" },
-            r.updated.takeIf { it > 0 }?.let { if (r.added > 0) "updated $it" else "updated $it ${if (it == 1) "show" else "shows"}" },
+            r.added.takeIf { it > 0 }?.let { "added $it ${if (it == 1) "title" else "titles"}" },
+            r.updated.takeIf { it > 0 }?.let { if (r.added > 0) "updated $it" else "updated $it ${if (it == 1) "title" else "titles"}" },
         ).joinToString(" and ").replaceFirstChar { it.uppercase() }
         val left = r.leftOut.takeIf { it > 0 }?.let { "$it left out, such as ones you dropped." }
         if (did.isEmpty() && left == null) "Up to date. Checked just now."

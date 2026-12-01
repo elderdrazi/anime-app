@@ -65,6 +65,12 @@ import com.kumo.anime.Graph
 import com.kumo.anime.MainActivity
 import androidx.compose.material3.SnackbarDuration
 import androidx.compose.material3.SnackbarResult
+import androidx.compose.foundation.layout.consumeWindowInsets
+import androidx.compose.foundation.layout.statusBarsPadding
+import com.kumo.anime.data.Kind
+import com.kumo.anime.data.Section
+import com.kumo.anime.ui.screens.MangaDetailScreen
+import com.kumo.anime.ui.screens.MangaDiscoverScreen
 import com.kumo.anime.data.AniListSync
 import com.kumo.anime.data.Progression
 import com.kumo.anime.data.rankFor
@@ -159,6 +165,7 @@ private fun MainScaffold(pending: StateFlow<Intent?>, onHandled: () -> Unit) {
     // The version whose banner was closed. It stays closed until the app is next opened.
     var bannerHidden by rememberSaveable { mutableStateOf<String?>(null) }
     var discoverTaps by remember { mutableIntStateOf(0) }
+    val kind by Section.kind.collectAsStateWithLifecycle()
 
     // Ask for notification permission once the account exists (Android 13+).
     val permission = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) {}
@@ -176,6 +183,10 @@ private fun MainScaffold(pending: StateFlow<Intent?>, onHandled: () -> Unit) {
         } else if (i.getStringExtra(MainActivity.EXTRA_OPEN) == MainActivity.OPEN_PROFILE) {
             // From the "new version" notification: the Update button lives on Profile.
             nav.goTab("me")
+        } else if (i.getStringExtra(MainActivity.EXTRA_OPEN) == MainActivity.OPEN_ANIME) {
+            // From a "new episode" notification: straight to that show.
+            val id = i.getIntExtra(MainActivity.EXTRA_ID, 0)
+            if (id > 0) nav.navigate("anime/$id")
         } else if (data?.scheme == "kumo" && data.host == "u" && social.enabled) {
             val name = data.lastPathSegment
             val profile = name?.let { runCatching { social.findUser(it) }.getOrNull() }
@@ -189,6 +200,14 @@ private fun MainScaffold(pending: StateFlow<Intent?>, onHandled: () -> Unit) {
             containerColor = Bg,
             contentWindowInsets = WindowInsets(0),
             snackbarHost = { SnackbarHost(snackbar) },
+            // The Anime / Manga slider sits above every tab. Each half has its own Discover, lists and profile view.
+            topBar = {
+                if (showBar) {
+                    Box(Modifier.fillMaxWidth().statusBarsPadding().padding(top = 8.dp), contentAlignment = Alignment.Center) {
+                        ModeSwitch()
+                    }
+                }
+            },
             bottomBar = {
                 if (showBar) {
                     Column {
@@ -232,15 +251,25 @@ private fun MainScaffold(pending: StateFlow<Intent?>, onHandled: () -> Unit) {
                 }
             },
         ) { inner ->
-            NavHost(nav, startDestination = "discover", modifier = Modifier.padding(inner)) {
+            // Marking the bars' space as used keeps the screens from leaving a second gap for the status bar.
+            NavHost(nav, startDestination = "discover", modifier = Modifier.padding(inner).consumeWindowInsets(inner)) {
                 val openAnime: (Int) -> Unit = { nav.navigate("anime/$it") }
+                val openManga: (Int) -> Unit = { nav.navigate("manga/$it") }
                 val openUser: (String) -> Unit = { nav.navigate("user/$it") }
-                composable("discover") { DiscoverScreen(onOpen = openAnime, reselected = discoverTaps) }
-                composable("library") { LibraryScreen(onOpen = openAnime) }
+                composable("discover") {
+                    if (kind == Kind.MANGA) MangaDiscoverScreen(onOpen = openManga, reselected = discoverTaps)
+                    else DiscoverScreen(onOpen = openAnime, reselected = discoverTaps)
+                }
+                composable("library") { LibraryScreen(onOpen = openAnime, onOpenManga = openManga) }
                 composable("friends") { FriendsScreen(onOpenUser = openUser) }
-                composable("inbox") { InboxScreen(onOpen = openAnime, onOpenUser = openUser) }
+                composable("inbox") { InboxScreen(onOpen = openAnime, onOpenUser = openUser, onOpenManga = openManga) }
                 val openAchievements: (String) -> Unit = { nav.navigate("achievements/$it") }
-                composable("me") { AccountScreen(onOpen = openAnime, onOpenUser = openUser, onAchievements = openAchievements) }
+                composable("me") {
+                    AccountScreen(onOpen = openAnime, onOpenUser = openUser, onAchievements = openAchievements, onOpenManga = openManga)
+                }
+                composable("manga/{id}", listOf(navArgument("id") { type = NavType.IntType })) {
+                    MangaDetailScreen(id = it.arguments!!.getInt("id"), onBack = { nav.popBackStack() }, onOpenUser = openUser)
+                }
                 composable("achievements/{uid}") {
                     AchievementsScreen(uid = it.arguments!!.getString("uid")!!, onBack = { nav.popBackStack() })
                 }
@@ -257,6 +286,7 @@ private fun MainScaffold(pending: StateFlow<Intent?>, onHandled: () -> Unit) {
                         onBack = { nav.popBackStack() },
                         onOpen = openAnime,
                         onAchievements = openAchievements,
+                        onOpenManga = openManga,
                     )
                 }
             }
