@@ -28,6 +28,7 @@ object Graph {
 class KumoApp : Application() {
     override fun onCreate() {
         super.onCreate()
+        com.kumo.anime.data.Attestation.start()
         Graph.init(this)
         Notifier.createChannel(this)
         // The background check covers new versions as well as the inbox, so it runs either way.

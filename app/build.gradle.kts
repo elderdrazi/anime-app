@@ -109,6 +109,9 @@ dependencies {
     implementation("com.google.firebase:firebase-firestore")
     // Gemini through Firebase AI Logic, for finding a show from a description of it.
     implementation("com.google.firebase:firebase-ai")
+    // App Check, which Google requires for AI Logic: Play Integrity in release, a debug token in debug.
+    implementation("com.google.firebase:firebase-appcheck-playintegrity")
+    debugImplementation("com.google.firebase:firebase-appcheck-debug")
 
     testImplementation("junit:junit:4.13.2")
 }

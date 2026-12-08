@@ -135,6 +135,11 @@ object Describe {
             throw DescribeException("Describing a show isn't switched on for Kumo yet.")
         } catch (e: Exception) {
             Log.w("Describe", "Gemini request failed", e)
+            // Google turns the request away when it can't confirm it came from a genuine copy of
+            // Kumo on a phone it trusts (App Check). A connection hint would send people the wrong way.
+            if (e.message?.contains("App Check", ignoreCase = true) == true) {
+                throw DescribeException("Google couldn't confirm this copy of Kumo, so it turned the search away. Try again in a bit.")
+            }
             throw DescribeException("Couldn't work that one out just now. Check your connection and try again.")
         }
         spend(ctx)

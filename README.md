@@ -40,7 +40,11 @@ Without this, the app still builds and Discover works, but lists and friends sho
 4. **Build > Firestore Database > Create database:** pick a location near you and start in **production mode**.
 5. In Firestore, open the **Rules** tab, replace everything with the contents of [`firestore.rules`](firestore.rules), and click **Publish**.
 6. For "Describe it": open **AI Services > AI Logic** in the side menu, click **Get started** and choose the **Gemini Developer API**. Stay on the free Spark plan; don't link a billing account, or every search becomes pay-as-you-go. Skip this step and everything else still works; "Describe it" just says it isn't switched on yet.
-7. Rebuild the app.
+7. Also for "Describe it": Google only answers a copy of Kumo it can verify (App Check), and enforces that for AI Logic in every project.
+   - In the [Google Cloud console](https://console.cloud.google.com/apis/library/playintegrity.googleapis.com), pick the same project and **Enable** the Play Integrity API.
+   - In Firebase, open **Security > App Check > Apps**, choose the Android app and register it with **Play Integrity**. It asks for the SHA-256 fingerprint of the key the APK is signed with; `.\gradlew.bat signingReport` prints it (the `githubRelease` entry for the version shared by link).
+   - While Kumo is only shared by link, open the app's advanced settings there and set **PLAY_RECOGNIZED** to not required, **LICENSED** to not required and the device integrity level to **Device integrity**. Without this Google rejects every copy that didn't come from Google Play.
+8. Rebuild the app.
 
 ## Building
 
@@ -59,6 +63,7 @@ The APK lands in `app/build/outputs/apk/release/app-release.apk`. Friends can in
 - **Version 1.0 saved one list entry per season.** 1.1 converts your own entries the first time it opens; a friend's list lines up with yours once they update too.
 - **AniList sync is one-way.** Changes made in Kumo aren't sent to AniList, private AniList lists can't be read, and shows that were only dropped on AniList aren't imported. The connection is kept on the phone, so it's set up again after a reinstall.
 - **"Describe it" runs on Gemini's free tier.** Google gives the whole app a daily allowance shared by everyone using it (the figure is on the rate-limit page in [Google AI Studio](https://aistudio.google.com) for your project). When it runs out, searches say so and work again the next day; nothing is ever charged. On the free tier Google may use what people type to improve its services, and its terms don't allow offering the free tier to people in the EEA, Switzerland or the UK. The model is named in `Describe.kt`; when Google retires it, change the name there.
+- **"Describe it" needs a phone Google trusts.** Each search is checked by Play Integrity, so it won't work on an emulator, a rooted phone or one without Google Play services; it says Google couldn't confirm this copy of Kumo. A debug build uses a debug token instead: it's printed to logcat (tag `DebugAppCheckProvider`) on first run and works once added under **App Check > Apps > Manage debug tokens**.
 - **Spelling help covers the best-known titles best.** A misspelling is matched against the 500 most popular anime (or manga), then against whatever AniList finds for each correctly spelled word. An obscure one-word title spelled wrong may still come up empty.
 - **AniList allows 30 requests a minute.** Fast browsing can pause for a few seconds while the app waits its turn.
 - The share link uses a `kumo://` address, which some chat apps don't make tappable. The username in the message always works.
