@@ -39,7 +39,7 @@ Without this, the app still builds and Discover works, but lists and friends sho
 3. **Build > Authentication > Get started > Sign-in method:** enable **Anonymous** and **Email/Password**.
 4. **Build > Firestore Database > Create database:** pick a location near you and start in **production mode**.
 5. In Firestore, open the **Rules** tab, replace everything with the contents of [`firestore.rules`](firestore.rules), and click **Publish**.
-6. For "Describe it": open **AI Logic** (under **AI** in the side menu), click **Get started** and choose the **Gemini Developer API**. Stay on the free Spark plan; don't link a billing account, or every search becomes pay-as-you-go. Skip this step and everything else still works; "Describe it" just says it isn't switched on yet.
+6. For "Describe it": open **AI Services > AI Logic** in the side menu, click **Get started** and choose the **Gemini Developer API**. Stay on the free Spark plan; don't link a billing account, or every search becomes pay-as-you-go. Skip this step and everything else still works; "Describe it" just says it isn't switched on yet.
 7. Rebuild the app.
 
 ## Building
