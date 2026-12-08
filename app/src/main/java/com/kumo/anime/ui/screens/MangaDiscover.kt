@@ -73,6 +73,8 @@ data class MangaDiscoverState(
     val mine: WatchStatus? = null,
     val favorites: Boolean = false,
     val items: List<Manga> = emptyList(),
+    /** True when nothing matched the search as typed and [items] are the nearest titles instead. */
+    val close: Boolean = false,
     val loading: Boolean = false,
     val endReached: Boolean = false,
     val error: String? = null,
@@ -131,7 +133,7 @@ class MangaDiscoverViewModel : ViewModel() {
     fun reload() {
         loadJob?.cancel()
         page = 0
-        _state.update { it.copy(items = emptyList(), endReached = false, error = null, loading = false) }
+        _state.update { it.copy(items = emptyList(), close = false, endReached = false, error = null, loading = false) }
         loadMore()
     }
 
@@ -152,7 +154,10 @@ class MangaDiscoverViewModel : ViewModel() {
                 }
                 page++
                 _state.update { st ->
-                    st.copy(items = (st.items + result.items).distinctBy { it.id }, endReached = !result.hasNext, loading = false)
+                    st.copy(
+                        items = (st.items + result.items).distinctBy { it.id }, close = st.close || result.close,
+                        endReached = !result.hasNext, loading = false,
+                    )
                 }
             } catch (e: CancellationException) {
                 throw e
@@ -261,6 +266,14 @@ fun MangaDiscoverScreen(onOpen: (Int) -> Unit, reselected: Int = 0, vm: MangaDis
                     )
                 }
                 return@LazyVerticalGrid
+            }
+            if (s.close) {
+                item(span = { GridItemSpan(maxLineSpan) }) {
+                    Text(
+                        "Nothing is spelled quite like that. These are the closest.",
+                        color = TextDim, style = MaterialTheme.typography.bodyMedium,
+                    )
+                }
             }
             itemsIndexed(s.items, key = { _, m -> m.id }) { i, m ->
                 if (i >= s.items.size - 15) LaunchedEffect(s.items.size) { vm.loadMore() }

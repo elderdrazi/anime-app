@@ -3,6 +3,9 @@
 An Android app for sharing what anime you've watched, what you want to watch, and how far along you are, then picking shows to watch with friends.
 
 - **Discover:** every anime on AniList, one card per show. Sort by Popular, Trending, Top rated, Airing or Upcoming, filter by genre or theme (Isekai, Shounen, School and so on), or search. Each show has its cover art, banner and full synopsis.
+- **Forgiving search:** a misspelled title still finds the show. When nothing is spelled the way you typed it, Discover lists the closest titles instead ("naurto" finds Naruto, "deth note" finds Death Note). It works for manga too.
+- **Describe it:** can't remember the name? Tap **Describe it** in the search box and say what you remember: the plot, a character, a scene. Google's Gemini suggests the titles that fit, and Kumo shows the ones AniList actually has. Ten searches a day per person.
+- **Trivia of the day:** one anime question a day, made from AniList's best-known shows and the same for everyone. Your score, and your run of right answers, show on your profile and to friends.
 - **Manga:** a slider at the top flips the whole app between Anime and Manga. The manga half has its own Discover, Reading / Want to read / Read lists, chapter tracking, ratings, friends' favorites, recommendations, "Read together" and profile view. The catalogue is AniList's: Japanese manga, Korean manhwa, Chinese manhua and light novels, including series with no official English release (shown under their romanised titles). An AniList sync brings a manga list in too.
 - **Where to watch / read:** each show and manga lists the official services that carry it, as recorded by AniList, with a link to its page on each.
 - **New episode alerts:** a notification when a show on your Watching or Watched list airs a new episode, checked in the background. On by default, with a switch on the Profile tab.
@@ -25,7 +28,7 @@ An Android app for sharing what anime you've watched, what you want to watch, an
 - **Watch together:** suggest an anime to a friend; when they say "I'm in" it lands on both of your Watching together rows.
 - **Inbox and notifications:** friend requests, suggestions, replies, and "@friend caught up to you on X".
 
-Anime data comes from the public [AniList API](https://anilist.co) (no key needed). Accounts and sharing use Firebase on the free plan.
+Anime data comes from the public [AniList API](https://anilist.co) (no key needed). Accounts and sharing use Firebase on the free plan, and so does "Describe it", through Gemini's no-cost tier.
 
 ## One-time Firebase setup (about 5 minutes)
 
@@ -36,7 +39,8 @@ Without this, the app still builds and Discover works, but lists and friends sho
 3. **Build > Authentication > Get started > Sign-in method:** enable **Anonymous** and **Email/Password**.
 4. **Build > Firestore Database > Create database:** pick a location near you and start in **production mode**.
 5. In Firestore, open the **Rules** tab, replace everything with the contents of [`firestore.rules`](firestore.rules), and click **Publish**.
-6. Rebuild the app.
+6. For "Describe it": open **AI Logic** (under **AI** in the side menu), click **Get started** and choose the **Gemini Developer API**. Stay on the free Spark plan; don't link a billing account, or every search becomes pay-as-you-go. Skip this step and everything else still works; "Describe it" just says it isn't switched on yet.
+7. Rebuild the app.
 
 ## Building
 
@@ -54,5 +58,7 @@ The APK lands in `app/build/outputs/apk/release/app-release.apk`. Friends can in
 - **Background notifications arrive within about 15 minutes**, because Android batches background checks. Instant push needs Firebase Cloud Functions, which requires the paid Blaze plan.
 - **Version 1.0 saved one list entry per season.** 1.1 converts your own entries the first time it opens; a friend's list lines up with yours once they update too.
 - **AniList sync is one-way.** Changes made in Kumo aren't sent to AniList, private AniList lists can't be read, and shows that were only dropped on AniList aren't imported. The connection is kept on the phone, so it's set up again after a reinstall.
+- **"Describe it" runs on Gemini's free tier.** Google gives the whole app a daily allowance shared by everyone using it (the figure is on the rate-limit page in [Google AI Studio](https://aistudio.google.com) for your project). When it runs out, searches say so and work again the next day; nothing is ever charged. On the free tier Google may use what people type to improve its services, and its terms don't allow offering the free tier to people in the EEA, Switzerland or the UK. The model is named in `Describe.kt`; when Google retires it, change the name there.
+- **Spelling help covers the best-known titles best.** A misspelling is matched against the 500 most popular anime (or manga), then against whatever AniList finds for each correctly spelled word. An obscure one-word title spelled wrong may still come up empty.
 - **AniList allows 30 requests a minute.** Fast browsing can pause for a few seconds while the app waits its turn.
 - The share link uses a `kumo://` address, which some chat apps don't make tappable. The username in the message always works.

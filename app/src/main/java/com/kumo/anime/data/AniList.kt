@@ -114,7 +114,24 @@ fun prettyFormat(f: String) = when (f) {
 /** A card in Discover: the show, plus the season that matched when it wasn't the first one. */
 data class Show(val anime: Anime, val via: Anime?)
 
-data class ShowPage(val items: List<Show>, val hasNext: Boolean)
+/** [close] is true when nothing matched the search as typed and these are the nearest titles instead. */
+data class ShowPage(val items: List<Show>, val hasNext: Boolean, val close: Boolean = false)
+
+/** A guess at a show's name, in up to two of the forms it goes by (say, English and romanised). */
+data class TitleGuess(val title: String, val other: String? = null)
+
+/** A well-known show and the few facts a trivia question can be built from. */
+data class TriviaFact(
+    val id: Int,
+    val title: String,
+    val year: Int?,
+    /** Every studio credited as a main one. */
+    val studios: List<String>,
+    /** The main character's name. */
+    val lead: String?,
+    val cover: String?,
+    val film: Boolean,
+)
 
 /** An official service that carries a show or a manga, and the page for it there. */
 data class WatchLink(val site: String, val url: String)
@@ -193,7 +210,7 @@ val MANGA_TYPES = listOf(
     MangaType("Light novels", formats = listOf("NOVEL")),
 )
 
-data class MangaPage(val items: List<Manga>, val hasNext: Boolean)
+data class MangaPage(val items: List<Manga>, val hasNext: Boolean, val close: Boolean = false)
 
 /** One row of an AniList manga list, with enough about the manga to save it without another lookup. */
 data class MangaRow(val row: ListRow, val title: String, val cover: String?, val chapters: Int?)
@@ -241,6 +258,7 @@ object AniList {
 
     /** Restores the entry-to-show map from the last run, so repeat visits skip the lookups. */
     fun init(ctx: Context) {
+        filesDir = ctx.filesDir
         bannerFile = File(ctx.filesDir, "banners.txt").also { saved ->
             runCatching {
                 if (saved.exists()) saved.forEachLine { line ->
@@ -311,7 +329,13 @@ object AniList {
         }
         val p = post(query, vars).page ?: throw AniListException("AniList sent an empty page")
         p.media.forEach { register(it, full = true) }
-        val ids = p.media.map { it.id }
+        var ids = p.media.map { it.id }
+        // Nothing is spelled that way: offer the titles nearest to what was typed.
+        val close = searching && page == 1 && ids.isEmpty() && filter == null
+        if (close) {
+            ids = nearMisses(search!!, "ANIME")
+            load(ids.filter { nodes[it]?.anime?.full != true || nodes[it]?.prequels == null })
+        }
         val rootOf = rootsOf(ids)
         ensureCards(rootOf.values)
         val shows = LinkedHashMap<Int, Show>()
@@ -323,7 +347,148 @@ object AniList {
             // Prefer the show's own entry as the match when it's on this page too.
             if (old == null) shows[rootId] = Show(root, via) else if (via == null && old.via != null && searching) shows[rootId] = Show(root, null)
         }
-        return ShowPage(shows.values.toList(), p.pageInfo.hasNextPage)
+        return ShowPage(shows.values.toList(), p.pageInfo.hasNextPage, close && shows.isNotEmpty())
+    }
+
+    /**
+     * Looks shows up by name, several at once, in the order given. A name AniList has nothing
+     * under is left out, so a title that doesn't exist never becomes a card.
+     */
+    suspend fun showsNamed(guesses: List<TitleGuess>): List<Show> {
+        val found = arrayOfNulls<Int>(guesses.size)
+        // Every name looked up counts towards AniList's requests a minute, so a guess's second
+        // name is only tried when its first finds nothing.
+        for (round in 0..1) {
+            val asked = guesses.indices.filter { found[it] == null }.mapNotNull { i ->
+                val name = if (round == 0) guesses[i].title else guesses[i].other
+                name?.trim()?.takeIf { it.length >= 2 }?.let { i to it }
+            }
+            if (asked.isEmpty()) continue
+            val results = searchEach(asked.map { it.second }, "ANIME", "SEARCH_MATCH", 3, "$FULL $LINKS")
+            asked.forEachIndexed { n, (i, _) ->
+                results[n].forEach { register(it, full = true) }
+                found[i] = results[n].firstOrNull { it.format != "MUSIC" }?.id
+            }
+        }
+        val ids = found.filterNotNull()
+        val rootOf = rootsOf(ids)
+        ensureCards(rootOf.values)
+        return ids.mapNotNull { nodes[rootOf[it] ?: it]?.anime }.distinctBy { it.id }.map { Show(it, null) }
+    }
+
+    // ---- close spellings ----
+
+    private const val TITLES_TTL = 7L * 24 * 60 * 60 * 1000
+    private const val TITLE_PAGES = 10
+    private var filesDir: File? = null
+    private val popular = ConcurrentHashMap<String, List<TitleRef>>()
+
+    /**
+     * What a misspelled search most likely meant: ids of the titles nearest to it, nearest first.
+     * It's compared against the best-known titles first, which costs AniList nothing once they're
+     * on the phone. Only if none of those is close is each word that might be spelled right
+     * looked up on its own, which reaches the less well-known ones.
+     */
+    private suspend fun nearMisses(search: String, type: String): List<Int> {
+        val known = try {
+            popularTitles(type)
+        } catch (e: AniListException) {
+            emptyList()
+        }
+        closestTitles(search, known).takeIf { it.isNotEmpty() }?.let { return it }
+        val byWord = try {
+            searchEach(probeWords(search), type, "POPULARITY_DESC", 30, "id title { romaji english }").flatten().map { it.ref() }
+        } catch (e: AniListException) {
+            return emptyList()
+        }
+        return closestTitles(search, byWord.filter { it.names.isNotEmpty() })
+    }
+
+    /**
+     * The 500 best-known anime or manga by name, most popular first. Loading them uses a third of
+     * a minute's worth of AniList requests, so it happens only when a search first needs them and
+     * the list is then kept on the phone for a week.
+     */
+    private suspend fun popularTitles(type: String): List<TitleRef> {
+        popular[type]?.let { return it }
+        val file = filesDir?.let { File(it, "titles-${type.lowercase()}.txt") }
+        val saved = withContext(Dispatchers.IO) { runCatching { readTitles(file) }.getOrNull() }
+        if (saved != null) return saved.also { popular[type] = it }
+        val query = (1..TITLE_PAGES).joinToString(" ", "query {", " }") { n ->
+            " p$n: Page(page: $n, perPage: 50) { media(type: $type, isAdult: false, sort: POPULARITY_DESC," +
+                " format_not_in: [MUSIC]) { id title { romaji english } } }"
+        }
+        val got = pages(query, buildJsonObject { })
+        val list = (1..TITLE_PAGES).flatMap { got["p$it"]?.media.orEmpty() }.map { it.ref() }.filter { it.names.isNotEmpty() }
+        popular[type] = list
+        withContext(Dispatchers.IO) {
+            runCatching {
+                file?.writeText(buildString {
+                    append(System.currentTimeMillis()).append('\n')
+                    list.forEach { t -> append(t.id).append('\t').append(t.names.joinToString("\t")).append('\n') }
+                })
+            }
+        }
+        return list
+    }
+
+    private fun readTitles(file: File?): List<TitleRef>? {
+        if (file == null || !file.exists()) return null
+        val lines = file.readLines()
+        val savedAt = lines.firstOrNull()?.toLongOrNull() ?: return null
+        if (System.currentTimeMillis() - savedAt > TITLES_TTL) return null
+        return lines.drop(1).mapNotNull { line ->
+            val cells = line.split('\t')
+            val id = cells[0].toIntOrNull() ?: return@mapNotNull null
+            TitleRef(id, cells.drop(1).filter { it.isNotBlank() }).takeIf { it.names.isNotEmpty() }
+        }.takeIf { it.isNotEmpty() }
+    }
+
+    private fun MediaDto.ref() =
+        TitleRef(id, listOfNotNull(title.english, title.romaji).map { it.replace('\t', ' ') }.filter { it.isNotBlank() })
+
+    /** One search per term, sent together. Each one still counts towards AniList's requests a minute. */
+    private suspend fun searchEach(terms: List<String>, type: String, sort: String, perPage: Int, fields: String): List<List<MediaDto>> {
+        if (terms.isEmpty()) return emptyList()
+        val query = buildString {
+            append("query (").append(terms.indices.joinToString(", ") { "\$s$it: String" }).append(") {")
+            terms.indices.forEach {
+                append(" s$it: Page(perPage: $perPage) { media(search: \$s$it, type: $type, isAdult: false, sort: $sort) { $fields } }")
+            }
+            append(" }")
+        }
+        val got = pages(query, buildJsonObject { terms.forEachIndexed { i, term -> put("s$i", term) } })
+        return terms.indices.map { got["s$it"]?.media.orEmpty() }
+    }
+
+    // ---- trivia ----
+
+    /**
+     * One page of the best-known shows with the facts a trivia question is made from. Later
+     * seasons are left out, so a show comes up once and under its plain name.
+     */
+    suspend fun triviaFacts(page: Int): List<TriviaFact> {
+        val query = "query (\$page: Int) { Page(page: \$page, perPage: 50) {" +
+            " media(type: ANIME, isAdult: false, sort: POPULARITY_DESC, format_in: [TV, MOVIE, ONA]) {" +
+            " id format seasonYear startDate { year } title { romaji english } coverImage { extraLarge large }" +
+            " studios(isMain: true) { nodes { name } }" +
+            " characters(sort: [ROLE, RELEVANCE, ID], perPage: 1) { nodes { name { full } } }" +
+            " relations { edges { relationType(version: 2) node { id type } } } } } }"
+        val media = post(query, buildJsonObject { put("page", page) }).page?.media.orEmpty()
+        return media
+            .filter { m -> m.relations?.edges.orEmpty().none { it.relationType == "PREQUEL" && it.node?.type == "ANIME" } }
+            .mapNotNull { m ->
+                val title = (m.title.english ?: m.title.romaji)?.takeIf { it.isNotBlank() } ?: return@mapNotNull null
+                TriviaFact(
+                    id = m.id,
+                    title = title,
+                    year = m.seasonYear ?: m.startDate?.year,
+                    studios = m.studios?.nodes.orEmpty().map { it.name }.filter { it.isNotBlank() },
+                    lead = m.characters?.nodes?.firstOrNull()?.name?.full?.takeIf { it.isNotBlank() },
+                    cover = m.coverImage?.extraLarge ?: m.coverImage?.large,
+                    film = m.format == "MOVIE",
+                )
+            }
     }
 
     // ---- shows ----
@@ -582,9 +747,20 @@ object AniList {
             else sort.statuses?.let { st -> putJsonArray("status") { st.forEach { add(it) } } }
         }
         val p = post(query, vars).page ?: throw AniListException("AniList sent an empty page")
-        val items = p.media.map { it.toManga(full = false) }
+        var media = p.media
+        // Nothing is spelled that way: offer the titles nearest to what was typed.
+        val close = searching && page == 1 && media.isEmpty() && filter == null && type == null
+        if (close) {
+            val ids = nearMisses(search!!, "MANGA")
+            if (ids.isNotEmpty()) {
+                val byId = "query (\$ids: [Int]) { Page(perPage: 50) { media(id_in: \$ids, type: MANGA, isAdult: false) { $MANGA_CARD } } }"
+                val got = post(byId, buildJsonObject { putJsonArray("ids") { ids.forEach { add(it) } } }).page?.media.orEmpty()
+                media = ids.mapNotNull { id -> got.firstOrNull { it.id == id } }
+            }
+        }
+        val items = media.map { it.toManga(full = false) }
         items.forEach { mangaCache.putIfAbsent(it.id, it) }
-        return MangaPage(items, p.pageInfo.hasNextPage)
+        return MangaPage(items, p.pageInfo.hasNextPage, close && items.isNotEmpty())
     }
 
     /** What's already known about a manga, for showing its page straight away. */
@@ -749,7 +925,16 @@ object AniList {
         return resp.data ?: throw AniListException(resp.errors?.firstOrNull()?.message ?: "Empty response")
     }
 
-    private suspend fun ask(query: String, vars: JsonObject): RespDto = withContext(Dispatchers.IO) {
+    /** Several pages asked for in one request, each under the name it was given in the query. */
+    private suspend fun pages(query: String, vars: JsonObject): Map<String, PageDto?> {
+        val resp = exchange(query, vars) { json.decodeFromString<PagesDto>(it) }
+        return resp.data ?: throw AniListException(resp.errors?.firstOrNull()?.message ?: "Empty response")
+    }
+
+    private suspend fun ask(query: String, vars: JsonObject): RespDto =
+        exchange(query, vars) { json.decodeFromString<RespDto>(it) }
+
+    private suspend fun <T : Any> exchange(query: String, vars: JsonObject, decode: (String) -> T): T = withContext(Dispatchers.IO) {
         val body = buildJsonObject {
             put("query", query)
             put("variables", vars)
@@ -768,7 +953,7 @@ object AniList {
                     r.header("Retry-After")?.toLongOrNull() ?: 30L
                 } else {
                     val text = r.body?.string().orEmpty()
-                    return@withContext runCatching { json.decodeFromString<RespDto>(text) }.getOrNull()
+                    return@withContext runCatching { decode(text) }.getOrNull()
                         ?: throw AniListException("AniList didn't respond properly (${r.code})")
                 }
             }
@@ -812,6 +997,7 @@ object AniList {
 }
 
 @Serializable private data class RespDto(val data: DataDto? = null, val errors: List<ErrDto>? = null)
+@Serializable private data class PagesDto(val data: Map<String, PageDto?>? = null, val errors: List<ErrDto>? = null)
 @Serializable private data class ErrDto(val message: String = "", val status: Int? = null)
 @Serializable private data class DataDto(
     @SerialName("Page") val page: PageDto? = null,
@@ -844,6 +1030,7 @@ object AniList {
 @Serializable private data class StaffEdgeDto(val role: String? = null, val node: StaffNodeDto? = null)
 @Serializable private data class StaffNodeDto(val name: StaffNameDto? = null)
 @Serializable private data class StaffNameDto(val full: String? = null)
+@Serializable private data class CharactersDto(val nodes: List<StaffNodeDto> = emptyList())
 @Serializable private data class PageDto(
     val pageInfo: PageInfoDto = PageInfoDto(),
     val media: List<MediaDto> = emptyList(),
@@ -887,5 +1074,6 @@ object AniList {
     val volumes: Int? = null,
     val countryOfOrigin: String? = null,
     val staff: StaffDto? = null,
+    val characters: CharactersDto? = null,
     val externalLinks: List<LinkDto>? = null,
 )

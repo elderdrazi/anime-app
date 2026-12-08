@@ -185,6 +185,9 @@ fun ProfileScreen(
                 if (p.unlocked.isNotEmpty()) {
                     item(span = { GridItemSpan(maxLineSpan) }) { LatestBadges(p.unlocked) { onAchievements(uid) } }
                 }
+                if (p.trivia.played > 0) {
+                    item(span = { GridItemSpan(maxLineSpan) }) { TriviaScoreCard(p.trivia) }
+                }
             }
             if (top.isNotEmpty()) {
                 item(span = { GridItemSpan(maxLineSpan) }) {

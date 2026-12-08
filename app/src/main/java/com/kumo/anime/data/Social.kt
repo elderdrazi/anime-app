@@ -74,6 +74,7 @@ data class Profile(
     val level: Int = 1,
     /** Achievement id to when it was unlocked. */
     val unlocked: Map<String, Long> = emptyMap(),
+    val trivia: TriviaScore = TriviaScore(),
 )
 
 /** How a person appears wherever their avatar is drawn: their picture, if any, and the border around it. */
@@ -89,6 +90,7 @@ data class Record(
     val level: Int = 0,
     val frame: Frame = Frame.NONE,
     val photo: Boolean = false,
+    val trivia: TriviaScore = TriviaScore(),
 )
 
 data class Entry(
@@ -582,6 +584,23 @@ class Social(private val app: Context) {
         userDoc(uid).update(change).await()
     }
 
+    /**
+     * Records your answer to the day's trivia question on your profile. Answering the same day
+     * twice changes nothing, so a question only ever counts once.
+     */
+    suspend fun answerTrivia(day: Int, pick: Int, correct: Boolean) {
+        val uid = myUid ?: throw AccountException("You're not signed in.")
+        val before = record.value.trivia
+        val after = before.answered(day, pick, correct)
+        if (after == before) return
+        userDoc(uid).update(
+            mapOf(
+                "trivia.day" to after.day, "trivia.pick" to after.pick, "trivia.right" to after.right,
+                "trivia.played" to after.played, "trivia.streak" to after.streak, "trivia.best" to after.best,
+            ),
+        ).await()
+    }
+
     /** The counter changes for logging [episodes] more episodes right now: streak, best day, late nights. */
     private fun watchedNow(episodes: Int): Map<String, Any> {
         val cal = Calendar.getInstance()
@@ -856,6 +875,7 @@ class Social(private val app: Context) {
             xp = doc.getLong("xp")?.toInt() ?: 0,
             level = doc.getLong("level")?.toInt()?.coerceAtLeast(1) ?: 1,
             unlocked = unlockedIn(doc),
+            trivia = triviaIn(doc),
         )
     }
 
@@ -1176,6 +1196,15 @@ class Social(private val app: Context) {
                 (k as? String ?: return@mapNotNull null) to ((v as? Number)?.toLong() ?: return@mapNotNull null)
             }?.toMap() ?: emptyMap()
 
+        private fun triviaIn(d: DocumentSnapshot): TriviaScore {
+            val saved = d.get("trivia") as? Map<*, *> ?: return TriviaScore()
+            fun count(key: String) = (saved[key] as? Number)?.toInt() ?: 0
+            return TriviaScore(
+                day = count("day"), pick = (saved["pick"] as? Number)?.toInt() ?: -1,
+                right = count("right"), played = count("played"), streak = count("streak"), best = count("best"),
+            )
+        }
+
         fun toRecord(d: DocumentSnapshot): Record {
             val stats = d.get("stats") as? Map<*, *>
             fun count(key: String) = (stats?.get(key) as? Number)?.toInt() ?: 0
@@ -1191,6 +1220,7 @@ class Social(private val app: Context) {
                 level = d.getLong("level")?.toInt() ?: 0,
                 frame = Frame.of(d.getString("frame")),
                 photo = d.getBlob("photo") != null,
+                trivia = triviaIn(d),
             )
         }
 

@@ -2,6 +2,7 @@ package com.kumo.anime.ui
 
 import android.Manifest
 import android.content.Intent
+import android.net.Uri
 import android.os.Build
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
@@ -88,6 +89,7 @@ import com.kumo.anime.ui.theme.Surface2
 import com.kumo.anime.ui.screens.AccountScreen
 import com.kumo.anime.ui.screens.CredentialsDialog
 import com.kumo.anime.ui.screens.AnimeDetailScreen
+import com.kumo.anime.ui.screens.DescribeScreen
 import com.kumo.anime.ui.screens.DiscoverScreen
 import com.kumo.anime.ui.screens.FriendsScreen
 import com.kumo.anime.ui.screens.InboxScreen
@@ -258,7 +260,10 @@ private fun MainScaffold(pending: StateFlow<Intent?>, onHandled: () -> Unit) {
                 val openUser: (String) -> Unit = { nav.navigate("user/$it") }
                 composable("discover") {
                     if (kind == Kind.MANGA) MangaDiscoverScreen(onOpen = openManga, reselected = discoverTaps)
-                    else DiscoverScreen(onOpen = openAnime, reselected = discoverTaps)
+                    else DiscoverScreen(
+                        onOpen = openAnime, reselected = discoverTaps,
+                        onDescribe = { nav.navigate("describe?q=${Uri.encode(it.trim())}") },
+                    )
                 }
                 composable("library") { LibraryScreen(onOpen = openAnime, onOpenManga = openManga) }
                 composable("friends") { FriendsScreen(onOpenUser = openUser) }
@@ -269,6 +274,9 @@ private fun MainScaffold(pending: StateFlow<Intent?>, onHandled: () -> Unit) {
                 }
                 composable("manga/{id}", listOf(navArgument("id") { type = NavType.IntType })) {
                     MangaDetailScreen(id = it.arguments!!.getInt("id"), onBack = { nav.popBackStack() }, onOpenUser = openUser)
+                }
+                composable("describe?q={q}", listOf(navArgument("q") { type = NavType.StringType; defaultValue = "" })) {
+                    DescribeScreen(initial = it.arguments?.getString("q").orEmpty(), onBack = { nav.popBackStack() }, onOpen = openAnime)
                 }
                 composable("achievements/{uid}") {
                     AchievementsScreen(uid = it.arguments!!.getString("uid")!!, onBack = { nav.popBackStack() })

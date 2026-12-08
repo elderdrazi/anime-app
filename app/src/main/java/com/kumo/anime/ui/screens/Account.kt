@@ -212,6 +212,9 @@ fun AccountScreen(
                 }
             }
 
+            // Today's trivia question and your score, which friends see on your profile too.
+            TriviaCard(onOpen = onOpen)
+
             if (top.isEmpty()) {
                 Card {
                     Column {

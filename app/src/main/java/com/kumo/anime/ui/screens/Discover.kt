@@ -37,6 +37,7 @@ import androidx.lifecycle.viewModelScope
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.kumo.anime.Graph
 import com.kumo.anime.data.AniList
+import com.kumo.anime.data.Describe
 import androidx.compose.ui.text.style.TextAlign
 import com.kumo.anime.data.FAVORITE_FROM
 import com.kumo.anime.data.friendFavorites
@@ -70,6 +71,8 @@ data class DiscoverState(
     /** When on, the grid shows what your friends rate highly instead. */
     val favorites: Boolean = false,
     val items: List<Show> = emptyList(),
+    /** True when nothing matched the search as typed and [items] are the nearest titles instead. */
+    val close: Boolean = false,
     val loading: Boolean = false,
     val endReached: Boolean = false,
     val error: String? = null,
@@ -127,7 +130,7 @@ class DiscoverViewModel : ViewModel() {
     fun reload() {
         loadJob?.cancel()
         page = 0
-        _state.update { it.copy(items = emptyList(), endReached = false, error = null, loading = false) }
+        _state.update { it.copy(items = emptyList(), close = false, endReached = false, error = null, loading = false) }
         loadMore()
     }
 
@@ -158,7 +161,7 @@ class DiscoverViewModel : ViewModel() {
                     _state.update { st ->
                         val merged = (st.items + result.items).distinctBy { it.anime.id }
                         added += merged.size - st.items.size
-                        st.copy(items = merged, endReached = !more)
+                        st.copy(items = merged, close = st.close || result.close, endReached = !more)
                     }
                 }
                 _state.update { it.copy(loading = false) }
@@ -172,7 +175,13 @@ class DiscoverViewModel : ViewModel() {
 }
 
 @Composable
-fun DiscoverScreen(onOpen: (Int) -> Unit, reselected: Int = 0, vm: DiscoverViewModel = viewModel()) {
+fun DiscoverScreen(
+    onOpen: (Int) -> Unit,
+    reselected: Int = 0,
+    /** Opens "Describe it", carrying over whatever is in the search box. */
+    onDescribe: (String) -> Unit = {},
+    vm: DiscoverViewModel = viewModel(),
+) {
     val s by vm.state.collectAsStateWithLifecycle()
     val mine by Graph.social.myEntries.collectAsStateWithLifecycle()
     val statusById = remember(mine) { mine.associate { it.animeId to it.status } }
@@ -193,6 +202,10 @@ fun DiscoverScreen(onOpen: (Int) -> Unit, reselected: Int = 0, vm: DiscoverViewM
             onValueChange = { vm.setQuery(it); toTop() },
             placeholder = "Search anime",
             modifier = Modifier.padding(horizontal = 16.dp),
+            // For when the name won't come: describe the show instead of naming it.
+            trailing = if (Describe.available) {
+                { TextButton(onClick = { onDescribe(s.query) }) { Text("Describe it") } }
+            } else null,
         )
         LazyVerticalGrid(
             columns = GridCells.Adaptive(104.dp),
@@ -204,6 +217,8 @@ fun DiscoverScreen(onOpen: (Int) -> Unit, reselected: Int = 0, vm: DiscoverViewM
         ) {
             item(span = { GridItemSpan(maxLineSpan) }) {
                 Column(Modifier.padding(top = 12.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    // Today's trivia question sits here until it's answered.
+                    if (signedIn && s.query.isBlank()) TriviaCard(onOpen = onOpen, untilAnswered = true)
                     if (s.query.isBlank() && s.mine == null && !s.favorites) {
                         LazyRow(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
                             items(Sort.entries) { sort ->
@@ -278,6 +293,14 @@ fun DiscoverScreen(onOpen: (Int) -> Unit, reselected: Int = 0, vm: DiscoverViewM
                 }
                 return@LazyVerticalGrid
             }
+            if (s.close) {
+                item(span = { GridItemSpan(maxLineSpan) }) {
+                    Text(
+                        "Nothing is spelled quite like that. These are the closest.",
+                        color = TextDim, style = MaterialTheme.typography.bodyMedium,
+                    )
+                }
+            }
             // In search and in the Airing and Upcoming lists, say which season put the show there.
             val nameSeason = s.query.isNotBlank() || s.sort == Sort.AIRING || s.sort == Sort.UPCOMING
             itemsIndexed(s.items, key = { _, show -> show.anime.id }) { i, show ->
@@ -305,8 +328,13 @@ fun DiscoverScreen(onOpen: (Int) -> Unit, reselected: Int = 0, vm: DiscoverViewM
                             Spacer(Modifier.height(4.dp))
                             TextButton(onClick = { vm.loadMore() }) { Text("Try again") }
                         }
-                        s.endReached && s.items.isEmpty() ->
+                        s.endReached && s.items.isEmpty() -> Column(horizontalAlignment = Alignment.CenterHorizontally) {
                             Text("Nothing matches that", color = TextDim, style = MaterialTheme.typography.bodyMedium)
+                            if (Describe.available && s.query.isNotBlank()) {
+                                Spacer(Modifier.height(4.dp))
+                                TextButton(onClick = { onDescribe(s.query) }) { Text("Describe it instead") }
+                            }
+                        }
                     }
                 }
             }

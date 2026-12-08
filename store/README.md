@@ -93,7 +93,7 @@ The screenshots show anime artwork, which belongs to its owners. Other tracker a
 
 | Question | Answer |
 |---|---|
-| Does the app collect or share user data? | Yes, collects. Nothing is shared with third parties. |
+| Does the app collect or share user data? | Yes, collects and shares. The only thing shared is the text typed into "Describe it", which goes to Google's Gemini. |
 | Is data encrypted in transit? | Yes |
 | Can users request deletion? | Yes: https://github.com/elderdrazi/anime-app/blob/main/docs/delete-account.md |
 
@@ -106,6 +106,16 @@ Data types collected, all for "App functionality" (and "Account management" for 
 | Photos and videos: Photos (profile picture) | Optional |
 | App activity: Other user-generated content (list, ratings, achievements) | Required |
 | Messages: Other in-app messages (notes sent to friends) | Optional |
+
+Data shared, for "App functionality":
+
+| Data type | Required? |
+|---|---|
+| App activity: In-app search history (the description typed into "Describe it", sent to Google's Gemini and not stored by Kumo) | Optional |
+
+It counts as shared rather than only processed because, on Gemini's free tier, Google may use the text to improve its own services. Check this answer against Play's current definitions when you fill in the form.
+
+**Where it's offered:** Gemini's terms don't allow the free tier in apps offered to people in the EEA, Switzerland or the UK. Before listing Kumo in those countries, either leave them out under **Production → Countries/regions** or move the Firebase project to the paid plan.
 
 **Account deletion:** the app lets people create accounts, so give Google the deletion link above when it asks.
 

@@ -18,6 +18,7 @@ object Graph {
         com.kumo.anime.data.AniListSync.init(app)
         com.kumo.anime.data.ShowInfo.init(app)
         com.kumo.anime.data.Section.init(app)
+        com.kumo.anime.data.Trivia.init(app)
         social = Social(app)
         social.start()
         com.kumo.anime.data.Progression.start(social)
