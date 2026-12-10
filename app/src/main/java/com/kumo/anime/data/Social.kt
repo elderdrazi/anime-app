@@ -294,6 +294,11 @@ class Social(private val app: Context) {
         userDoc(me.uid).collection("blocked").listen { d -> d.id to (d.getString("username") ?: "") }.map { it.toMap() }
     }
 
+    /** The copies you own, anime and manga together, newest first. Private: nobody else can read them. */
+    val owned: StateFlow<List<Owned>> = whenReady(emptyList()) { me ->
+        ownedDocs(me.uid).listen { d -> d.data?.let { Owned.from(it) } }.map { list -> list.sortedByDescending { it.updatedAt } }
+    }
+
     private val allNotices: StateFlow<List<Notice>> = whenReady(emptyList()) { me ->
         db.collection("users").document(me.uid).collection("notifications")
             .orderBy("createdAt", Query.Direction.DESCENDING).limit(60)
@@ -440,6 +445,9 @@ class Social(private val app: Context) {
                 for (sub in listOf("entries", "notifications", "blocked")) {
                     refs += doc.collection(sub).get().await().documents.map { it.reference }
                 }
+                // Read on its own: if this can't be read there's nothing saved in it, and that
+                // mustn't stop the rest of the account from being deleted.
+                refs += runCatching { ownedDocs(uid).get().await().documents.map { it.reference } }.getOrDefault(emptyList())
                 val requests = db.collection("friendRequests")
                 refs += requests.whereEqualTo("from", uid).get().await().documents.map { it.reference }
                 refs += requests.whereEqualTo("to", uid).get().await().documents.map { it.reference }
@@ -527,6 +535,8 @@ class Social(private val app: Context) {
             if (e is UsernameTakenException || e.cause is UsernameTakenException) throw UsernameTakenException()
             throw e
         }
+        // A brand-new account starts with the tour. Signing back in to an old one doesn't.
+        Tour.begin()
         _session.value = Session.Ready(Profile(uid, name, now()))
     }
 
@@ -1001,6 +1011,30 @@ class Social(private val app: Context) {
         "title" to title, "cover" to cover, "message" to message,
         "createdAt" to now(), "read" to false, "handled" to false,
     )
+
+    // ---- what you own ----
+    // Copies on your shelf are kept apart from your lists, in a place only you can read, so the
+    // notes on them stay yours. Each is saved under the show's or manga's id.
+
+    private fun ownedDocs(uid: String) = userDoc(uid).collection("owned")
+
+    /** Your copy of a show or manga, if you've saved one. */
+    fun ownedCopy(kind: Kind, id: Int): Owned? = owned.value.firstOrNull { it.kind == kind && it.id == id }
+
+    /** Saves that you own something, on which formats, with an optional note. Replaces what was saved before. */
+    suspend fun setOwned(kind: Kind, id: Int, title: String, cover: String?, formats: Collection<Format>, note: String) {
+        val uid = myUid ?: return
+        val picked = Owned.cleanFormats(kind, formats)
+        require(picked.isNotEmpty()) { "Pick at least one format." }
+        val copy = Owned(id, kind, title, cover, picked, Owned.cleanNote(note), now())
+        ownedDocs(uid).document(Owned.docId(kind, id)).set(Owned.fields(copy)).await()
+    }
+
+    /** Takes something off your shelf, along with its note. */
+    suspend fun removeOwned(kind: Kind, id: Int) {
+        val uid = myUid ?: return
+        ownedDocs(uid).document(Owned.docId(kind, id)).delete().await()
+    }
 
     // ---- manga ----
     // Manga sit beside anime in the same place, under ids starting with "m" and without an

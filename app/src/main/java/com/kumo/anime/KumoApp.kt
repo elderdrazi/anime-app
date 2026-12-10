@@ -19,6 +19,8 @@ object Graph {
         com.kumo.anime.data.ShowInfo.init(app)
         com.kumo.anime.data.Section.init(app)
         com.kumo.anime.data.Trivia.init(app)
+        com.kumo.anime.data.Tour.init(app)
+        com.kumo.anime.data.Ownership.init(app)
         social = Social(app)
         social.start()
         com.kumo.anime.data.Progression.start(social)

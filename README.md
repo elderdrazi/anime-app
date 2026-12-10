@@ -27,6 +27,8 @@ An Android app for sharing what anime you've watched, what you want to watch, an
 - **Friends:** add people by username, or share a `kumo://u/<you>` link. Their lists, progress and the shows you both want to watch appear on their profile.
 - **Watch together:** suggest an anime to a friend; when they say "I'm in" it lands on both of your Watching together rows.
 - **Inbox and notifications:** friend requests, suggestions, replies, and "@friend caught up to you on X".
+- **A tour for new people:** right after picking a username, five short screens say what the app is for. It can be skipped at any point, and opened again with **Take the tour** at the bottom of the Profile tab. People who already had Kumo aren't shown it.
+- **What you own:** switch on **Track what I own** on the Profile tab and every show and manga gets an **Own it** button. Pick what your copy is on (VHS, DVD, Blu-ray or digital for anime; print or digital for manga; more than one is fine) and add your own notes. Everything saved is listed under **Owned** in My list. It's kept apart from your watch list and only you can see it.
 
 Anime data comes from the public [AniList API](https://anilist.co) (no key needed). Accounts and sharing use Firebase on the free plan, and so does "Describe it", through Gemini's no-cost tier.
 
@@ -38,7 +40,7 @@ Without this, the app still builds and Discover works, but lists and friends sho
 2. In the project, click the **Android** icon to add an app. Package name: `com.kumo.anime`. Skip the SHA-1. Download `google-services.json` and put it in `app/` (next to `app/build.gradle.kts`).
 3. **Build > Authentication > Get started > Sign-in method:** enable **Anonymous** and **Email/Password**.
 4. **Build > Firestore Database > Create database:** pick a location near you and start in **production mode**.
-5. In Firestore, open the **Rules** tab, replace everything with the contents of [`firestore.rules`](firestore.rules), and click **Publish**.
+5. In Firestore, open the **Rules** tab, replace everything with the contents of [`firestore.rules`](firestore.rules), and click **Publish**. Do this again whenever `firestore.rules` changes; 1.11 added the rule that lets people save what they own, and until it's published **Own it** answers "Couldn't save".
 6. For "Describe it": open **AI Services > AI Logic** in the side menu, click **Get started** and choose the **Gemini Developer API**. Stay on the free Spark plan; don't link a billing account, or every search becomes pay-as-you-go. Skip this step and everything else still works; "Describe it" just says it isn't switched on yet.
 7. Also for "Describe it": Google only answers a copy of Kumo it can verify (App Check), and enforces that for AI Logic in every project.
    - In the [Google Cloud console](https://console.cloud.google.com/apis/library/playintegrity.googleapis.com), pick the same project and **Enable** the Play Integrity API.

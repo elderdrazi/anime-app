@@ -73,9 +73,11 @@ import com.kumo.anime.data.Entry
 import com.kumo.anime.data.Kind
 import com.kumo.anime.data.Section
 import com.kumo.anime.data.label
+import com.kumo.anime.data.Ownership
 import com.kumo.anime.data.Progression
 import com.kumo.anime.data.Session
 import com.kumo.anime.data.SyncState
+import com.kumo.anime.data.Tour
 import com.kumo.anime.data.UpdateState
 import com.kumo.anime.data.Updater
 import com.kumo.anime.ui.ProgressBar
@@ -276,6 +278,32 @@ fun AccountScreen(
                 }
             }
 
+            // For collectors: off unless switched on. Switching it off only hides it; what's saved stays.
+            Card(padding = PaddingValues(start = 14.dp, end = 10.dp, top = 8.dp, bottom = 8.dp)) {
+                val tracking = trackingOwned()
+                val shelf by social.owned.collectAsStateWithLifecycle()
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Column(Modifier.weight(1f)) {
+                        Text("Track what I own", style = MaterialTheme.typography.titleSmall)
+                        Text(
+                            when {
+                                !tracking && shelf.isNotEmpty() ->
+                                    "Hidden for now. Your ${shelf.size} saved ${if (shelf.size == 1) "copy is" else "copies are"} kept for when you switch it back on."
+                                !tracking ->
+                                    "Adds an Own it button to every show and manga, for the tapes, discs, books and downloads you have, with your own notes."
+                                shelf.isEmpty() ->
+                                    "Open any show or manga and tap Own it. What you save appears under Owned in My list, and only you can see it."
+                                else ->
+                                    "${shelf.size} on your shelf, under Owned in My list. Only you can see it."
+                            },
+                            style = MaterialTheme.typography.bodySmall, color = TextDim,
+                        )
+                    }
+                    Spacer(Modifier.width(10.dp))
+                    Switch(checked = tracking, onCheckedChange = { Ownership.set(it) })
+                }
+            }
+
             AniListCard(me.uid)
 
             OutlinedButton(
@@ -295,6 +323,10 @@ fun AccountScreen(
             }
             TextButton(onClick = { deleting = true }, modifier = Modifier.align(Alignment.CenterHorizontally)) {
                 Text("Delete account", color = MaterialTheme.colorScheme.error)
+            }
+            // The walk-through new accounts get, for anyone who'd like to see it again (or never did).
+            TextButton(onClick = { Tour.begin() }, modifier = Modifier.align(Alignment.CenterHorizontally)) {
+                Text("Take the tour")
             }
             LegalLinks(Modifier.align(Alignment.CenterHorizontally))
             if (BuildConfig.SELF_UPDATE) {

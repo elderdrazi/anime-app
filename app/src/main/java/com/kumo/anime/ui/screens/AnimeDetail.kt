@@ -169,6 +169,10 @@ private fun DetailContent(anime: Anime, onOpenUser: (String) -> Unit) {
     var settingPart by remember { mutableStateOf<Int?>(null) }
     var expanded by remember { mutableStateOf(false) }
     var rating by remember { mutableStateOf(false) }
+    val tracking = trackingOwned()
+    val shelf by social.owned.collectAsStateWithLifecycle()
+    val copy = remember(shelf, anime.id) { shelf.firstOrNull { it.kind == Kind.ANIME && it.id == anime.id } }
+    var owning by remember { mutableStateOf(false) }
     // What you've seen of each season, film and special.
     val watched = remember(entry, series) {
         if (entry == null || entry.status == WatchStatus.PLANNED) emptyMap() else series.seenOf(entry.seen, entry.progress)
@@ -258,6 +262,9 @@ private fun DetailContent(anime: Anime, onOpenUser: (String) -> Unit) {
             if (entry != null && entry.status != WatchStatus.PLANNED) {
                 RatingRow(entry.rating) { rating = true }
             }
+
+            // With "Track what I own" on: whether there's a copy of this on your shelf.
+            if (signedIn && tracking) OwnRow(copy) { owning = true }
 
             if (entry?.status == WatchStatus.WATCHING || friendEntries.any { it.entry.status == WatchStatus.WATCHING }) {
                 EpisodeTracker(
@@ -365,6 +372,19 @@ private fun DetailContent(anime: Anime, onOpenUser: (String) -> Unit) {
             current = entry?.rating,
             onDismiss = { rating = false },
             onSet = { value -> rating = false; act { s -> social.setRating(anime, s, value) } },
+        )
+    }
+    if (owning) {
+        // Owning a show doesn't depend on its seasons, so this saves straight away.
+        fun shelve(block: suspend () -> Unit) {
+            owning = false
+            scope.launch { runCatching { block() }.onFailure { snackbar.showSnackbar("Couldn't save. Check your connection.") } }
+        }
+        OwnDialog(
+            Kind.ANIME, anime.title, copy,
+            onDismiss = { owning = false },
+            onSave = { formats, note -> shelve { social.setOwned(Kind.ANIME, anime.id, anime.title, anime.cover, formats, note) } },
+            onRemove = { shelve { social.removeOwned(Kind.ANIME, anime.id) } },
         )
     }
     settingPart?.let { index ->

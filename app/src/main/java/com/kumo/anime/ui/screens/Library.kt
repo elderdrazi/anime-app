@@ -4,6 +4,8 @@ import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
@@ -36,6 +38,7 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.kumo.anime.Graph
 import com.kumo.anime.data.Entry
 import com.kumo.anime.data.Kind
+import com.kumo.anime.data.Owned
 import com.kumo.anime.data.Section
 import com.kumo.anime.data.label
 import com.kumo.anime.data.Session
@@ -72,6 +75,7 @@ fun LibraryScreen(onOpen: (Int) -> Unit, onOpenManga: (Int) -> Unit = {}) {
     val suggestions by social.suggestions.collectAsStateWithLifecycle()
     val together = suggestions.filter { it.status == "accepted" && it.kind == Kind.ANIME }.sortedByDescending { it.createdAt }
     var tab by rememberSaveable { mutableIntStateOf(if (mine.any { it.status == WatchStatus.WATCHING }) 0 else 1) }
+    val shelf = shelfOf(Kind.ANIME)
 
     Column(Modifier.fillMaxSize().statusBarsPadding()) {
         ScreenTitle("My list") {
@@ -95,7 +99,7 @@ fun LibraryScreen(onOpen: (Int) -> Unit, onOpenManga: (Int) -> Unit = {}) {
                     WatchStatus.PLANNED -> "Start your watch list"
                     WatchStatus.WATCHED -> "Nothing finished yet"
                 }
-            }, emptyBody = "Find something in Discover and tap Want, Watching or Watched.")
+            }, emptyBody = "Find something in Discover and tap Want, Watching or Watched.", owned = shelf)
         }
     }
 }
@@ -115,6 +119,7 @@ private fun MangaLibrary(onOpen: (Int) -> Unit) {
     val suggestions by social.suggestions.collectAsStateWithLifecycle()
     val together = suggestions.filter { it.status == "accepted" && it.kind == Kind.MANGA }.sortedByDescending { it.createdAt }
     var tab by rememberSaveable { mutableIntStateOf(if (mine.any { it.status == WatchStatus.WATCHING }) 0 else 1) }
+    val shelf = shelfOf(Kind.MANGA)
 
     Column(Modifier.fillMaxSize().statusBarsPadding()) {
         ScreenTitle("My list") {
@@ -138,9 +143,16 @@ private fun MangaLibrary(onOpen: (Int) -> Unit) {
                     WatchStatus.PLANNED -> "Start your reading list"
                     WatchStatus.WATCHED -> "Nothing finished yet"
                 }
-            }, emptyBody = "Find something in Discover and tap Want, Reading or Read.", kind = Kind.MANGA)
+            }, emptyBody = "Find something in Discover and tap Want, Reading or Read.", kind = Kind.MANGA, owned = shelf)
         }
     }
+}
+
+/** Your copies of one kind, newest first, or null while "Track what I own" is off. */
+@Composable
+private fun shelfOf(kind: Kind): List<Owned>? {
+    val all by Graph.social.owned.collectAsStateWithLifecycle()
+    return if (trackingOwned()) all.filter { it.kind == kind } else null
 }
 
 /** Under a list card: where you are in a show you're watching, plus your rating if you gave one. */
@@ -156,6 +168,7 @@ fun entryCaption(e: Entry): String? {
 }
 
 /** Shared by My list and profiles: status pills plus the matching grid. */
+@OptIn(ExperimentalLayoutApi::class)
 fun LazyGridScope.entryTabs(
     entries: List<Entry>,
     tab: Int,
@@ -164,19 +177,49 @@ fun LazyGridScope.entryTabs(
     emptyTitle: (WatchStatus) -> String,
     emptyBody: String,
     kind: Kind = Kind.ANIME,
+    /** Your own copies, for a fourth "Owned" tab. Null leaves the tab out: on other people's profiles, and with tracking off. */
+    owned: List<Owned>? = null,
 ) {
-    val status = ListTabs[tab]
+    // The Owned tab can disappear while it's selected (tracking switched off); fall back to the first list.
+    val onShelf = owned != null && tab == ListTabs.size
+    val status = ListTabs.getOrElse(tab) { ListTabs.first() }
     item(span = { GridItemSpan(maxLineSpan) }) {
-        // Scrolls sideways when the three don't fit, on narrow screens or with large text.
-        Row(
-            horizontalArrangement = Arrangement.spacedBy(4.dp),
-            modifier = Modifier.padding(top = 4.dp).horizontalScroll(rememberScrollState()),
-        ) {
+        val pills: @Composable () -> Unit = {
             ListTabs.forEachIndexed { i, st ->
                 val n = entries.count { it.status == st }
-                Pill("${st.label(kind)}  $n", tab == i, { onTab(i) }, outlined = false)
+                Pill("${st.label(kind)}  $n", !onShelf && status == st, { onTab(i) }, outlined = false)
+            }
+            if (owned != null) Pill("Owned  ${owned.size}", onShelf, { onTab(ListTabs.size) }, outlined = false)
+        }
+        if (owned != null) {
+            // Four don't fit across a phone, and one hidden off the edge would never be found, so these wrap.
+            FlowRow(
+                horizontalArrangement = Arrangement.spacedBy(4.dp),
+                verticalArrangement = Arrangement.spacedBy(4.dp),
+                modifier = Modifier.padding(top = 4.dp),
+            ) { pills() }
+        } else {
+            // Scrolls sideways when the three don't fit, on narrow screens or with large text.
+            Row(
+                horizontalArrangement = Arrangement.spacedBy(4.dp),
+                modifier = Modifier.padding(top = 4.dp).horizontalScroll(rememberScrollState()),
+            ) { pills() }
+        }
+    }
+    if (onShelf) {
+        if (owned.isNullOrEmpty()) {
+            item(span = { GridItemSpan(maxLineSpan) }) {
+                EmptyState(
+                    "Nothing on your shelf yet",
+                    if (kind == Kind.MANGA) "Open a manga and tap Own it to add your copy." else "Open a show and tap Own it to add your copy.",
+                )
             }
         }
+        // What it's on goes under the cover; the note is a tap away on its page.
+        items(owned.orEmpty(), key = { "own${it.id}" }) { o ->
+            AnimeCard(title = o.title, cover = o.cover, onClick = { onOpen(o.id) }, caption = o.summary)
+        }
+        return
     }
     val shown = entries.filter { it.status == status }.sortedByDescending { it.updatedAt }
     if (shown.isEmpty()) {

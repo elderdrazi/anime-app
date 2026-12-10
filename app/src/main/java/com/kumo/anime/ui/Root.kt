@@ -77,6 +77,7 @@ import com.kumo.anime.data.Progression
 import com.kumo.anime.data.rankFor
 import com.kumo.anime.ui.screens.AchievementsScreen
 import com.kumo.anime.data.Session
+import com.kumo.anime.data.Tour
 import com.kumo.anime.data.UpdateState
 import com.kumo.anime.data.Updater
 import androidx.compose.material.icons.outlined.Person
@@ -115,7 +116,11 @@ fun KumoRoot(pending: StateFlow<Intent?>, onHandled: () -> Unit) {
                 Button(onClick = { Graph.social.start() }) { Text("Try again") }
             }
         }
-        Session.Disabled, is Session.Ready -> MainScaffold(pending, onHandled)
+        Session.Disabled, is Session.Ready -> {
+            // Someone who has just made their account is walked through the app before landing in it.
+            val touring by Tour.showing.collectAsStateWithLifecycle()
+            if (touring) TourScreen(onDone = { Tour.finish() }) else MainScaffold(pending, onHandled)
+        }
     }
 }
 

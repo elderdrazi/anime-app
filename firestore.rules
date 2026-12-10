@@ -47,6 +47,11 @@ service cloud.firestore {
       match /blocked/{bid} {
         allow read, write: if me() == uid;
       }
+
+      // The copies this person owns (tape, disc, print or digital) and their notes on them. Private to them.
+      match /owned/{oid} {
+        allow read, write: if me() == uid;
+      }
     }
 
     match /friendRequests/{rid} {

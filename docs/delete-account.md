@@ -22,6 +22,7 @@ Email **elderdrazi@gmail.com** with the subject "Delete my Kumo account". Send i
 - Your friends list, and your entry on each friend's list
 - Your inbox, pending friend requests and watch-together requests
 - Your list of blocked people
+- What you saved under "Track what I own", including your notes
 - Your sign-in, including your email address and password
 
 ## What's kept

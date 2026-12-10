@@ -129,6 +129,10 @@ private fun MangaContent(manga: Manga, onOpenUser: (String) -> Unit) {
     var settingChapter by remember { mutableStateOf(false) }
     var expanded by remember { mutableStateOf(false) }
     var rating by remember { mutableStateOf(false) }
+    val tracking = trackingOwned()
+    val shelf by social.owned.collectAsStateWithLifecycle()
+    val copy = remember(shelf, manga.id) { shelf.firstOrNull { it.kind == Kind.MANGA && it.id == manga.id } }
+    var owning by remember { mutableStateOf(false) }
 
     fun act(block: suspend () -> Unit) {
         if (!signedIn) {
@@ -189,6 +193,9 @@ private fun MangaContent(manga: Manga, onOpenUser: (String) -> Unit) {
             }
 
             if (entry != null && entry.status != WatchStatus.PLANNED) RatingRow(entry.rating) { rating = true }
+
+            // With "Track what I own" on: whether there's a copy of this on your shelf.
+            if (signedIn && tracking) OwnRow(copy) { owning = true }
 
             val reading = entry?.status == WatchStatus.WATCHING
             if (reading || friendEntries.any { it.entry.status != WatchStatus.PLANNED }) {
@@ -279,6 +286,17 @@ private fun MangaContent(manga: Manga, onOpenUser: (String) -> Unit) {
             current = entry?.rating,
             onDismiss = { rating = false },
             onSet = { value -> rating = false; act { social.setMangaRating(manga, value) } },
+        )
+    }
+    if (owning) {
+        OwnDialog(
+            Kind.MANGA, manga.title, copy,
+            onDismiss = { owning = false },
+            onSave = { formats, note ->
+                owning = false
+                act { social.setOwned(Kind.MANGA, manga.id, manga.title, manga.cover, formats, note) }
+            },
+            onRemove = { owning = false; act { social.removeOwned(Kind.MANGA, manga.id) } },
         )
     }
     if (settingChapter) {

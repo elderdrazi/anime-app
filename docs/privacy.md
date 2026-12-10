@@ -19,6 +19,7 @@ Contact: elderdrazi@gmail.com
 | Notes you send with a recommendation or a watch-together request | When you send one | The friend you send it to |
 | Your email address and password | Only if you add an email | Nobody. The email is used for sign-in only and the password is never readable by anyone, including us |
 | The list of people you've blocked | When you block someone | Only you |
+| What you own: which shows and manga, what each copy is on (such as DVD or print), and any notes you write | Only if you switch on "Track what I own" and save a copy | Only you |
 | Reports you file about other people | When you file one | The people who run Kumo |
 | Counters for streaks and recommendations | As you use the app | Only you; they feed your achievements |
 
@@ -44,7 +45,7 @@ Your data stays until you delete it. You can remove a show, a rating or your pic
 
 ## Deleting your account
 
-In the app: **Profile → Delete account**. This removes your list, ratings, achievements, picture, friends, inbox and username, and deletes your sign-in.
+In the app: **Profile → Delete account**. This removes your list, ratings, achievements, picture, friends, inbox, what you saved as owned, and username, and deletes your sign-in.
 
 If you can't use the app, see [how to delete your account](delete-account.md) or email elderdrazi@gmail.com from the address on the account.
 
